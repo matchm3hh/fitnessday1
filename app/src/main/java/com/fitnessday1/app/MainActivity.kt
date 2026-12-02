@@ -926,6 +926,7 @@ fun Inter(emoji: String, title: String, body: String, extra: @Composable () -> U
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Chips(items: List<String>, sel: Set<String>, toggle: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
