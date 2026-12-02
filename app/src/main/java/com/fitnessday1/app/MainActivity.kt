@@ -29,6 +29,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
+import java.time.format.TextStyle
+import java.util.Locale
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -385,6 +387,29 @@ fun Dashboard(s: Store) {
                 Text("Goal ${s.goal}"); Text("Food ${eaten.roundToInt()}"); Text("Exercise +$burned")
                 Text("7-day avg $avg kcal", style = MaterialTheme.typography.bodySmall)
             }
+        } }
+        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("This week", style = MaterialTheme.typography.titleMedium)
+            val now = LocalDate.now()
+            val mon = now.minusDays((now.dayOfWeek.value - 1).toLong())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (d in 0..6) {
+                    val date = mon.plusDays(d.toLong())
+                    val kc = s.rows.filter { it.date == date.toString() }.sumOf { it.k }
+                    val future = date.isAfter(now)
+                    val reached = kc >= s.goal * 0.9 && kc <= s.goal * 1.1
+                    val col = if (kc > s.goal * 1.1) Color(0xFFFF8A65) else if (reached) lime else lime.copy(alpha = 0.45f)
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (reached) "✓" else " ", fontSize = 12.sp, color = lime, fontWeight = FontWeight.Bold)
+                        Box(Modifier.width(18.dp).height(84.dp).clip(RoundedCornerShape(9.dp)).background(lime.copy(alpha = 0.12f)), contentAlignment = Alignment.BottomCenter) {
+                            if (!future && kc > 0) Box(Modifier.fillMaxWidth().fillMaxHeight((kc / s.goal).toFloat().coerceIn(0.02f, 1f)).background(col))
+                        }
+                        Text(date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), fontSize = 11.sp, fontWeight = if (date == now) FontWeight.Bold else FontWeight.Normal)
+                        Text(if (future || kc == 0.0) "–" else "${kc.roundToInt()}", fontSize = 10.sp)
+                    }
+                }
+            }
+            Text("✓ = reached your goal (within 10%). Orange = over.", style = MaterialTheme.typography.bodySmall)
         } }
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Macros (7 days)", style = MaterialTheme.typography.titleMedium)
@@ -846,6 +871,9 @@ fun Choice(title: String, sub: String, on: Boolean, click: () -> Unit) {
     }
 }
 
+val FT = (4..7).flatMap { f -> (0..11).map { i -> f to i } }.filter { it.first < 7 || it.second <= 3 }
+fun ftCm(x: Pair<Int, Int>) = (x.first * 30.48 + x.second * 2.54).roundToInt()
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Wheel(items: List<String>, start: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
@@ -873,6 +901,8 @@ fun Wheel(items: List<String>, start: Int, modifier: Modifier = Modifier, onPick
 fun Onboarding(s: Store) {
     var step by remember { mutableIntStateOf(0) }
     var p by remember { mutableStateOf(s.prof) }
+    var hFt by remember { mutableStateOf(false) }
+    var wLb by remember { mutableStateOf(false) }
     val ok = step != 0 || ((p.age.toIntOrNull() ?: 0) >= 18 && (p.ht.toDoubleOrNull() ?: 0.0) > 50 && (p.wt.toDoubleOrNull() ?: 0.0) > 20)
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         LinearProgressIndicator(progress = { (step + 1) / 4f }, modifier = Modifier.fillMaxWidth())
@@ -883,21 +913,34 @@ fun Onboarding(s: Store) {
                         Image(painterResource(R.drawable.logo), "FitnessDay1 logo", Modifier.size(110.dp).clip(RoundedCornerShape(24.dp)))
                     }
                     Text("Welcome!", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    Text("Tell us about you. Scroll to pick your age and height. We use this to calculate your daily calories (TDEE).")
+                    Text("Tell us about you. Scroll to pick your age, height, and weight. We use this to calculate your daily calories (TDEE).")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(p.male, { p = p.copy(male = true) }, { Text("Male") }); FilterChip(!p.male, { p = p.copy(male = false) }, { Text("Female") })
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Age (18+)", style = MaterialTheme.typography.bodySmall)
                             Wheel((18..80).map { "$it" }, (p.age.toIntOrNull() ?: 25) - 18) { p = p.copy(age = (18 + it).toString()) }
                         }
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Height", style = MaterialTheme.typography.bodySmall)
-                            Wheel((120..220).map { "$it cm" }, (p.ht.toIntOrNull() ?: 165) - 120) { p = p.copy(ht = (120 + it).toString()) }
+                            val cm = p.ht.toIntOrNull() ?: 165
+                            key(hFt) {
+                                if (hFt) Wheel(FT.map { "${it.first}'${it.second}\"" }, FT.indices.minByOrNull { abs(ftCm(FT[it]) - cm) } ?: 0) { p = p.copy(ht = ftCm(FT[it]).toString()) }
+                                else Wheel((120..220).map { "$it cm" }, cm.coerceIn(120, 220) - 120) { p = p.copy(ht = (120 + it).toString()) }
+                            }
+                            TextButton({ hFt = !hFt }) { Text(if (hFt) "Use cm" else "Use ft", fontSize = 12.sp) }
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Weight", style = MaterialTheme.typography.bodySmall)
+                            val kg = p.wt.toDoubleOrNull() ?: 70.0
+                            key(wLb) {
+                                if (wLb) Wheel((66..440).map { "$it lb" }, (kg * 2.20462).roundToInt().coerceIn(66, 440) - 66) { p = p.copy(wt = (((66 + it) / 2.20462 * 10).roundToInt() / 10.0).toString()) }
+                                else Wheel((30..200).map { "$it kg" }, kg.roundToInt().coerceIn(30, 200) - 30) { p = p.copy(wt = (30 + it).toString()) }
+                            }
+                            TextButton({ wLb = !wLb }) { Text(if (wLb) "Use kg" else "Use lb", fontSize = 12.sp) }
                         }
                     }
-                    Num(p.wt, "Weight (kg)", Modifier.fillMaxWidth()) { p = p.copy(wt = it) }
                 }
                 1 -> {
                     Text("How active are you?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
@@ -916,7 +959,7 @@ fun Onboarding(s: Store) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step > 0) OutlinedButton({ step-- }, Modifier.weight(1f)) { Text("Back") }
-            Button({ if (step < 3) step++ else commit(s, p) }, Modifier.weight(2f), enabled = ok) { Text(if (step < 3) "Continue" else "Start tracking") }
+            Button({ if (step < 3) step++ else { s.imperial = wLb; commit(s, p) } }, Modifier.weight(2f), enabled = ok) { Text(if (step < 3) "Continue" else "Start tracking") }
         }
     }
 }
