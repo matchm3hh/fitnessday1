@@ -34,6 +34,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import java.time.LocalTime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -43,7 +46,7 @@ import kotlin.math.roundToInt
 
 data class Food(val name: String, val serving: String, val kcal: Double, val p: Double, val c: Double, val f: Double)
 data class Ex(val date: String, val name: String, val min: Int, val kcal: Int)
-data class Prof(val male: Boolean = true, val age: String = "", val ht: String = "", val wt: String = "", val act: Int = 1, val aim: Int = 1)
+data class Prof(val male: Boolean = true, val age: String = "", val ht: String = "", val wt: String = "", val act: Int = 1, val aim: Int = 2, val goalWt: String = "")
 data class Row(val date: String, val meal: Int, val food: Food, val qty: Double) {
     val k get() = food.kcal * qty
     val p get() = food.p * qty
@@ -55,7 +58,7 @@ fun F(n: String, s: String, k: Number, p: Number, c: Number, f: Number) =
     Food(n, s, k.toDouble(), p.toDouble(), c.toDouble(), f.toDouble())
 
 val MEALS = listOf("Breakfast", "Lunch", "Dinner", "Snacks")
-val FOODS = listOf(
+val BASE = listOf(
     F("White rice, cooked", "1 cup", 205, 4, 45, 0.4), F("Fried rice", "1 cup", 290, 5, 42, 11),
     F("Egg, fried", "1 egg", 90, 6, 0.4, 7), F("Egg, boiled", "1 egg", 78, 6, 0.6, 5),
     F("Oatmeal, cooked", "1 cup", 160, 6, 28, 3), F("Bread, white", "2 slices", 160, 5, 30, 2),
@@ -76,44 +79,146 @@ val FOODS = listOf(
     F("Mixed salad", "1 cup", 25, 1, 5, 0.2), F("Peanuts", "30 g", 170, 7, 5, 14)
 )
 
+val MORE = """
+Champorado|1 bowl|260|5|50|4
+Arroz caldo|1 bowl|240|12|34|6
+Lugaw|1 bowl|160|5|30|2
+Tapsilog|1 plate|620|30|65|25
+Tosilog|1 plate|650|25|70|27
+Longsilog|1 plate|680|22|68|35
+Bangsilog|1 plate|640|32|66|26
+Spam|2 slices|180|7|2|16
+Ensaymada|1 piece|320|6|38|16
+Scrambled eggs|2 eggs|200|13|2|15
+Omelet|2 eggs|190|13|2|14
+Peanut butter|1 tbsp|95|4|3|8
+Cheese slice|1 slice|70|4|1|6
+Butter|1 tsp|35|0|0|4
+Brown rice, cooked|1 cup|215|5|45|1.8
+Lechon kawali|100 g|450|25|0|38
+Pork BBQ|1 stick|180|12|10|10
+Chicken BBQ|1 piece|290|24|8|18
+Grilled pork belly|100 g|330|18|0|28
+Beef tapa|100 g|200|24|4|9
+Bistek|1 serving|310|27|9|18
+Roast chicken|1 quarter|330|30|3|22
+Pininyahang manok|1 serving|320|24|14|19
+Chicken afritada|1 serving|290|24|12|16
+Chicken curry|1 serving|340|25|14|21
+Menudo|1 serving|330|22|14|20
+Caldereta|1 serving|420|26|14|29
+Mechado|1 serving|390|26|13|26
+Dinuguan|1 serving|250|18|6|17
+Pork giniling|1 serving|300|20|8|20
+Embutido|1 slice|140|8|6|9
+Fried tilapia|1 piece|220|30|0|11
+Grilled tilapia|1 piece|130|26|0|3
+Fried galunggong|1 piece|150|20|0|7
+Fried shrimp|100 g|240|18|10|14
+Tuyo|1 piece|90|12|0|4
+Tuna, canned in water|1 can|120|26|0|1
+Laing|1 cup|230|6|12|18
+Ginataang kalabasa|1 cup|180|5|16|11
+Chopsuey|1 cup|130|6|12|7
+Adobong kangkong|1 cup|110|3|7|8
+Bulalo|1 bowl|380|30|8|25
+Batchoy|1 bowl|390|20|42|15
+Mami|1 bowl|350|18|45|9
+Lomi|1 bowl|420|20|50|15
+Palabok|1 plate|480|16|60|19
+Sotanghon|1 plate|340|14|50|9
+Siopao|1 piece|300|11|42|9
+Siomai|4 pieces|180|9|14|9
+Fish balls|5 pieces|110|5|16|3
+Kwek-kwek|5 pieces|230|8|18|14
+Banana cue|1 stick|240|1|45|7
+Camote cue|1 stick|220|1|40|7
+Puto|1 piece|90|2|18|1
+Kutsinta|1 piece|80|1|18|0.5
+Suman|1 piece|170|2|36|2
+Biko|1 piece|210|3|42|4
+Leche flan|1 slice|220|5|30|9
+Mais con yelo|1 glass|240|3|52|3
+Taho|1 cup|160|7|28|3
+Buko juice|1 cup|45|0.5|11|0
+Sago't gulaman|1 glass|140|0|35|0
+Calamansi juice|1 glass|60|0|15|0
+Burger|1 piece|300|15|30|14
+French fries|1 medium|380|4|48|19
+Pizza|1 slice|285|12|36|10
+Instant noodles|1 pack|380|8|52|16
+Milk tea|1 medium|350|2|65|9
+Chocolate bar|1 bar|230|3|26|13
+Crackers|4 pieces|120|2|20|4
+Potato chips|1 small pack|150|2|15|10
+Ice cream|1 scoop|140|2|16|7
+Orange|1 medium|62|1|15|0.2
+Watermelon|1 cup|45|1|11|0.2
+Papaya|1 cup|60|1|15|0.2
+Pineapple|1 cup|80|1|22|0.2
+Grapes|1 cup|100|1|27|0.2
+Guava|1 piece|40|1|9|0.5
+Boiled sweet potato|1 medium|115|2|27|0.1
+Corn on the cob|1 ear|90|3|19|1
+Fried tofu|100 g|190|12|4|14
+Plain yogurt|1 cup|150|8|11|8
+Whey protein shake|1 scoop|120|24|3|1.5
+Protein bar|1 bar|200|20|22|7
+Almonds|30 g|170|6|6|15
+Avocado|half|160|2|9|15
+Egg whites|3 whites|50|11|0.6|0
+Cooking oil|1 tbsp|120|0|0|14
+Sugar|1 tsp|16|0|4|0
+""".lines().filter { it.isNotBlank() }.map { l -> val x = l.split("|"); F(x[0], x[1], x[2].toDouble(), x[3].toDouble(), x[4].toDouble(), x[5].toDouble()) }
+val FOODS = BASE + MORE
+
 fun Food.js() = JSONObject().put("n", name).put("s", serving).put("k", kcal).put("p", p).put("c", c).put("f", f)
 fun JSONObject.food() = Food(getString("n"), getString("s"), getDouble("k"), getDouble("p"), getDouble("c"), getDouble("f"))
+
+fun JSONObject.dmap(k: String, m: MutableMap<String, Double>) { optJSONObject(k)?.let { w -> w.keys().forEach { m[it] = w.getDouble(it) } } }
 
 class Store(ctx: Context) {
     private val sp = ctx.getSharedPreferences("fitnessday1", 0)
     var goal by mutableIntStateOf(2000)
     var setup by mutableStateOf(false)
+    var theme by mutableIntStateOf(0)
+    var imperial by mutableStateOf(false)
     var prof by mutableStateOf(Prof())
     val rows = mutableStateListOf<Row>()
     val ex = mutableStateListOf<Ex>()
     val custom = mutableStateListOf<Food>()
+    val favs = mutableStateListOf<String>()
     val water = mutableStateMapOf<String, Int>()
     val weights = mutableStateMapOf<String, Double>()
+    val waists = mutableStateMapOf<String, Double>()
 
-    init {
+    init { load(sp.getString("d", "{}")!!) }
+
+    fun load(str: String) {
         runCatching {
-            val o = JSONObject(sp.getString("d", "{}")!!)
-            goal = o.optInt("goal", 2000); setup = o.optBoolean("setup", false)
-            o.optJSONObject("prof")?.let { prof = Prof(it.getBoolean("male"), it.getString("age"), it.getString("ht"), it.getString("wt"), it.getInt("act"), it.getInt("aim")) }
+            val o = JSONObject(str)
+            rows.clear(); ex.clear(); custom.clear(); favs.clear(); water.clear(); weights.clear(); waists.clear()
+            goal = o.optInt("goal", 2000); setup = o.optBoolean("setup", false); theme = o.optInt("theme", 0); imperial = o.optBoolean("imp", false)
+            o.optJSONObject("prof")?.let { prof = Prof(it.getBoolean("male"), it.getString("age"), it.getString("ht"), it.getString("wt"), it.getInt("act"), it.getInt("aim"), it.optString("goalWt", "")) }
             o.optJSONArray("rows")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i)
                 rows.add(Row(r.getString("d"), r.getInt("m"), r.getJSONObject("x").food(), r.getDouble("q"))) } }
             o.optJSONArray("ex")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i)
                 ex.add(Ex(r.getString("d"), r.getString("n"), r.getInt("m"), r.getInt("k"))) } }
             o.optJSONArray("custom")?.let { a -> for (i in 0 until a.length()) custom.add(a.getJSONObject(i).food()) }
+            o.optJSONArray("favs")?.let { a -> for (i in 0 until a.length()) favs.add(a.getString(i)) }
             o.optJSONObject("water")?.let { w -> w.keys().forEach { water[it] = w.getInt(it) } }
-            o.optJSONObject("weights")?.let { w -> w.keys().forEach { weights[it] = w.getDouble(it) } }
+            o.dmap("weights", weights); o.dmap("waists", waists)
         }
     }
 
-    fun save() {
-        val o = JSONObject().put("goal", goal).put("setup", setup)
-            .put("prof", JSONObject().put("male", prof.male).put("age", prof.age).put("ht", prof.ht).put("wt", prof.wt).put("act", prof.act).put("aim", prof.aim))
-            .put("rows", JSONArray(rows.map { JSONObject().put("d", it.date).put("m", it.meal).put("q", it.qty).put("x", it.food.js()) }))
-            .put("ex", JSONArray(ex.map { JSONObject().put("d", it.date).put("n", it.name).put("m", it.min).put("k", it.kcal) }))
-            .put("custom", JSONArray(custom.map { it.js() }))
-            .put("water", JSONObject(water.toMap())).put("weights", JSONObject(weights.toMap()))
-        sp.edit().putString("d", o.toString()).apply()
-    }
+    fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial)
+        .put("prof", JSONObject().put("male", prof.male).put("age", prof.age).put("ht", prof.ht).put("wt", prof.wt).put("act", prof.act).put("aim", prof.aim).put("goalWt", prof.goalWt))
+        .put("rows", JSONArray(rows.map { JSONObject().put("d", it.date).put("m", it.meal).put("q", it.qty).put("x", it.food.js()) }))
+        .put("ex", JSONArray(ex.map { JSONObject().put("d", it.date).put("n", it.name).put("m", it.min).put("k", it.kcal) }))
+        .put("custom", JSONArray(custom.map { it.js() })).put("favs", JSONArray(favs.toList()))
+        .put("water", JSONObject(water.toMap())).put("weights", JSONObject(weights.toMap())).put("waists", JSONObject(waists.toMap())).toString()
+
+    fun save() { sp.edit().putString("d", json()).apply() }
     fun weightKg() = weights.maxByOrNull { it.key }?.value ?: prof.wt.toDoubleOrNull() ?: 65.0
     fun streak(): Int {
         val days = rows.map { it.date }.toSet(); var d = LocalDate.now(); var n = 0
@@ -128,7 +233,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val store = Store(applicationContext)
         setContent {
-            val scheme = if (isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF5EEAD4), onPrimary = Color(0xFF042F2A),
+            val dark = when (store.theme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+            val scheme = if (dark) darkColorScheme(primary = Color(0xFF5EEAD4), onPrimary = Color(0xFF042F2A),
                 background = Color(0xFF0A1513), surface = Color(0xFF0A1513), surfaceVariant = Color(0xFF13241F), surfaceContainerHighest = Color(0xFF13241F))
             else lightColorScheme(primary = Color(0xFF0F766E), secondary = Color(0xFFFFC857),
                 background = Color(0xFFF2F7F6), surface = Color(0xFFF2F7F6), surfaceVariant = Color.White, surfaceContainerHighest = Color.White)
@@ -153,6 +259,10 @@ fun App(s: Store) {
 fun Diary(s: Store) {
     var day by remember { mutableStateOf(LocalDate.now()) }
     var addMeal by remember { mutableIntStateOf(-1) }
+    var edit by remember { mutableStateOf<Row?>(null) }
+    var editQty by remember { mutableStateOf("") }
+    var saveMeal by remember { mutableIntStateOf(-1) }
+    var mealName by remember { mutableStateOf("") }
     val key = day.toString()
     val today = s.rows.filter { it.date == key }
     val yRows = s.rows.filter { it.date == day.minusDays(1).toString() }
@@ -160,6 +270,7 @@ fun Diary(s: Store) {
     val burned = s.ex.filter { it.date == key }.sumOf { it.kcal }
     val left = s.goal - k.roundToInt() + burned
     val water = s.water[key] ?: 0
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -180,7 +291,7 @@ fun Diary(s: Store) {
                     Row { Text(MEALS[i], style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f)); Text("${es.sumOf { it.k }.roundToInt()} kcal") }
                     es.forEach { r ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f).clickable { edit = r; editQty = r.qty.toString() }) {
                                 Text(r.food.name)
                                 Text("${"%.1f".format(r.qty)} × ${r.food.serving} · ${r.k.roundToInt()} kcal", style = MaterialTheme.typography.bodySmall)
                             }
@@ -188,6 +299,7 @@ fun Diary(s: Store) {
                         }
                     }
                     OutlinedButton({ addMeal = i }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("+ Add food") }
+                    if (es.size >= 2) TextButton({ saveMeal = i; mealName = "My ${MEALS[i].lowercase()}" }) { Text("Save as my meal") }
                 }
             }
         }
@@ -208,9 +320,27 @@ fun Diary(s: Store) {
                 }
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
+        item { Spacer(Modifier.height(80.dp)) }
+    }
+    FloatingActionButton({ addMeal = when (LocalTime.now().hour) { in 0..10 -> 0; in 11..14 -> 1; in 15..16 -> 3; in 17..21 -> 2; else -> 3 } },
+        Modifier.align(Alignment.BottomEnd).padding(16.dp)) { Icon(Icons.Default.Add, "Log food") }
     }
     if (addMeal >= 0) AddSheet(s, addMeal, key) { addMeal = -1 }
+    edit?.let { r -> AlertDialog(onDismissRequest = { edit = null }, title = { Text(r.food.name) },
+        text = { Num(editQty, "Servings (${r.food.serving})", Modifier.fillMaxWidth()) { editQty = it } },
+        confirmButton = { TextButton({ editQty.toDoubleOrNull()?.takeIf { it > 0 }?.let { q ->
+            val i = s.rows.indexOf(r); if (i >= 0) { s.rows[i] = r.copy(qty = q); s.save() }; edit = null } }) { Text("Save") } },
+        dismissButton = { TextButton({ edit = null }) { Text("Cancel") } }) }
+    if (saveMeal >= 0) AlertDialog(onDismissRequest = { saveMeal = -1 }, title = { Text("Save as my meal") },
+        text = { OutlinedTextField(mealName, { mealName = it }, singleLine = true, label = { Text("Meal name") }) },
+        confirmButton = { TextButton({
+            val es = today.filter { it.meal == saveMeal }
+            if (mealName.isNotBlank() && es.isNotEmpty()) {
+                val f = F(mealName.trim(), "1 meal", es.sumOf { it.k }, es.sumOf { it.p }, es.sumOf { it.c }, es.sumOf { it.f })
+                s.custom.add(0, f); s.favs.add(f.name); s.save()
+            }
+            saveMeal = -1 }) { Text("Save") } },
+        dismissButton = { TextButton({ saveMeal = -1 }) { Text("Cancel") } })
 }
 
 @Composable
@@ -228,7 +358,8 @@ fun Num(v: String, label: String, m: Modifier = Modifier, on: (String) -> Unit) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(s: Store, meal: Int, date: String, close: () -> Unit) {
+fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
+    var meal by remember { mutableIntStateOf(meal0) }
     var q by remember { mutableStateOf("") }
     var pick by remember { mutableStateOf<Food?>(null) }
     var qty by remember { mutableStateOf("1") }
@@ -253,12 +384,15 @@ fun AddSheet(s: Store, meal: Int, date: String, close: () -> Unit) {
     val recent = s.rows.reversed().map { it.food }.distinct().take(8)
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.padding(16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(MEALS[meal], style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MEALS.forEachIndexed { i, m -> FilterChip(meal == i, { meal = i }, { Text(m, maxLines = 1) }) }
+            }
             val f = pick
             if (f != null) {
                 Text("${f.name} (${f.serving}): ${f.kcal.roundToInt()} kcal")
                 Num(qty, "Servings (e.g. 1.5)", Modifier.fillMaxWidth()) { qty = it }
                 Button({ qty.toDoubleOrNull()?.takeIf { it > 0 }?.let { add(f, it) } }, Modifier.fillMaxWidth()) { Text("Add to ${MEALS[meal]}") }
+                TextButton({ if (f.name in s.favs) s.favs.remove(f.name) else s.favs.add(f.name); s.save() }) { Text(if (f.name in s.favs) "★ Favorite" else "☆ Add to favorites") }
                 TextButton({ pick = null }) { Text("Back") }
             } else if (mode == 1) {
                 OutlinedTextField(cn, { cn = it }, label = { Text("Food name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -286,8 +420,8 @@ fun AddSheet(s: Store, meal: Int, date: String, close: () -> Unit) {
                 if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(q, { q = it }, label = { Text("Search foods") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items((recent + s.custom + FOODS).distinct().filter { it.name.contains(q, true) }) { x ->
-                        ListItem(headlineContent = { Text(x.name) }, supportingContent = { Text(x.serving) },
+                    items((recent + s.custom + FOODS).distinct().sortedByDescending { it.name in s.favs }.filter { it.name.contains(q, true) }) { x ->
+                        ListItem(headlineContent = { Text((if (x.name in s.favs) "★ " else "") + x.name) }, supportingContent = { Text(x.serving) },
                             trailingContent = { Text("${x.kcal.roundToInt()} kcal") },
                             modifier = Modifier.clickable { pick = x; qty = "1" })
                     }
@@ -333,6 +467,8 @@ fun Exercise(s: Store) {
 @Composable
 fun Progress(s: Store) {
     var w by remember { mutableStateOf("") }
+    var wv by remember { mutableStateOf("") }
+    val un = if (s.imperial) 2.20462 else 1.0
     val line = MaterialTheme.colorScheme.primary
     val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
     val cals = days.map { d -> s.rows.filter { it.date == d.toString() }.sumOf { it.k } }
@@ -349,10 +485,10 @@ fun Progress(s: Store) {
                     pts.forEach { drawCircle(line, 8f, it) }
                 }
             } else Text("Log your weight on 2 different days to see your chart.", style = MaterialTheme.typography.bodySmall)
-            Text("Latest: ${"%.1f".format(s.weightKg())} kg")
+            Text("Latest: ${"%.1f".format(s.weightKg() * un)} ${if (s.imperial) "lb" else "kg"}")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Num(w, "Today's weight", Modifier.weight(1f)) { w = it }
-                Button({ w.toDoubleOrNull()?.takeIf { it > 0 }?.let { s.weights[LocalDate.now().toString()] = it; s.save(); w = "" } }) { Text("Log") }
+                Button({ w.toDoubleOrNull()?.takeIf { it > 0 }?.let { s.weights[LocalDate.now().toString()] = it / un; s.save(); w = "" } }) { Text("Log") }
             }
         } } }
         item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
@@ -365,7 +501,37 @@ fun Progress(s: Store) {
             }
             Text("Gray line = your daily goal", style = MaterialTheme.typography.bodySmall)
         } } }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Reports", style = MaterialTheme.typography.titleMedium)
+            Text("Last 7 days: ${stats(s, 7)}"); Text("Last 30 days: ${stats(s, 30)}")
+        } } }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Goal weight", style = MaterialTheme.typography.titleMedium); Text(goalText(s))
+        } } }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Waist (cm)", style = MaterialTheme.typography.titleMedium)
+            Text(s.waists.maxByOrNull { it.key }?.let { "Latest: ${"%.1f".format(it.value)} cm" } ?: "No measurements yet")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Num(wv, "Waist today", Modifier.weight(1f)) { wv = it }
+                Button({ wv.toDoubleOrNull()?.takeIf { it > 0 }?.let { s.waists[LocalDate.now().toString()] = it; s.save(); wv = "" } }) { Text("Log") }
+            }
+        } } }
     }
+}
+
+fun stats(s: Store, n: Int): String {
+    val by = (0 until n).map { d -> s.rows.filter { it.date == LocalDate.now().minusDays(d.toLong()).toString() } }.filter { it.isNotEmpty() }
+    if (by.isEmpty()) return "no data yet"
+    return "${by.size} days logged, avg ${by.map { d -> d.sumOf { it.k } }.average().roundToInt()} kcal, ${by.map { d -> d.sumOf { it.p } }.average().roundToInt()} g protein"
+}
+
+fun goalText(s: Store): String {
+    val gw = s.prof.goalWt.toDoubleOrNull() ?: return "Set your goal weight in Profile to see an estimate."
+    val cur = s.weightKg(); val wk = AIMS[s.prof.aim].third * 7 / 7700.0
+    if (abs(gw - cur) < 0.3) return "You are at your goal weight. Nice work!"
+    if ((gw - cur) * wk <= 0) return "Your current goal does not move you toward ${"%.1f".format(gw)} kg. Change it in Profile."
+    val d = LocalDate.now().plusDays(((gw - cur) / wk * 7).toLong())
+    return "Target ${"%.1f".format(gw)} kg, about ${d.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))} if you stay on plan (estimate)"
 }
 
 fun lookup(code: String): Food? = runCatching {
@@ -518,6 +684,11 @@ fun Onboarding(s: Store) {
 fun Profile(s: Store) {
     var p by remember { mutableStateOf(s.prof) }
     var manual by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
+    val exp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { ctx.contentResolver.openOutputStream(it)?.use { o -> o.write(s.json().toByteArray()) } } }
+    val imp = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { ctx.contentResolver.openInputStream(it)?.use { i -> s.load(i.bufferedReader().readText()); s.save() } } }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Profile", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold) }
         item { TdeeCard(s.prof) }
@@ -529,9 +700,17 @@ fun Profile(s: Store) {
         items(ACTS.size) { i -> Choice(ACTS[i].first, ACTS[i].second, p.act == i) { p = p.copy(act = i) } }
         item { Text("Goal", fontWeight = FontWeight.Bold) }
         items(AIMS.size) { i -> Choice(AIMS[i].first, AIMS[i].second, p.aim == i) { p = p.copy(aim = i) } }
+        item { Num(p.goalWt, "Goal weight (kg)", Modifier.fillMaxWidth()) { p = p.copy(goalWt = it) } }
         item { Button({ if (bmr(p) > 0) commit(s, p) }, Modifier.fillMaxWidth()) { Text("Recalculate and save") } }
         item { Num(manual, "Or set your own goal (kcal)", Modifier.fillMaxWidth()) { manual = it } }
         item { OutlinedButton({ manual.toIntOrNull()?.takeIf { it in 800..6000 }?.let { s.goal = it; s.save(); manual = "" } }, Modifier.fillMaxWidth()) { Text("Save my goal") } }
+        item { Row(verticalAlignment = Alignment.CenterVertically) { Text("Show weight in lb", Modifier.weight(1f)); Switch(s.imperial, { s.imperial = it; s.save() }) } }
+        item { Text("Theme", fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("System", "Light", "Dark").forEachIndexed { i, t -> FilterChip(s.theme == i, { s.theme = i; s.save() }, { Text(t) }) } } }
+        item { Text("Backup", fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ exp.launch("fitnessday1-backup.json") }, Modifier.weight(1f)) { Text("Export") }
+            OutlinedButton({ imp.launch(arrayOf("*/*")) }, Modifier.weight(1f)) { Text("Restore") } }
+            Text("Export saves all your data to a file you can keep. Restore replaces your current data.", style = MaterialTheme.typography.bodySmall) }
         item { Text("Estimates only, not medical advice. Your data stays on this device. Barcode product data comes from Open Food Facts (openfoodfacts.org), available under the Open Database License.", style = MaterialTheme.typography.bodySmall) }
     }
 }
