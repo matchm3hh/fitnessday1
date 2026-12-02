@@ -27,7 +27,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextAlign
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -183,6 +186,8 @@ class Store(ctx: Context) {
     var setup by mutableStateOf(false)
     var theme by mutableIntStateOf(0)
     var imperial by mutableStateOf(false)
+    var fastStart by mutableLongStateOf(0L)
+    val notes = mutableStateMapOf<String, String>()
     var prof by mutableStateOf(Prof())
     val rows = mutableStateListOf<Row>()
     val ex = mutableStateListOf<Ex>()
@@ -197,8 +202,9 @@ class Store(ctx: Context) {
     fun load(str: String) {
         runCatching {
             val o = JSONObject(str)
-            rows.clear(); ex.clear(); custom.clear(); favs.clear(); water.clear(); weights.clear(); waists.clear()
-            goal = o.optInt("goal", 2000); setup = o.optBoolean("setup", false); theme = o.optInt("theme", 0); imperial = o.optBoolean("imp", false)
+            rows.clear(); ex.clear(); custom.clear(); favs.clear(); water.clear(); weights.clear(); waists.clear(); notes.clear()
+            goal = o.optInt("goal", 2000); setup = o.optBoolean("setup", false); theme = o.optInt("theme", 0); imperial = o.optBoolean("imp", false); fastStart = o.optLong("fast", 0L)
+            o.optJSONObject("notes")?.let { w -> w.keys().forEach { notes[it] = w.getString(it) } }
             o.optJSONObject("prof")?.let { prof = Prof(it.getBoolean("male"), it.getString("age"), it.getString("ht"), it.getString("wt"), it.getInt("act"), it.getInt("aim"), it.optString("goalWt", "")) }
             o.optJSONArray("rows")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i)
                 rows.add(Row(r.getString("d"), r.getInt("m"), r.getJSONObject("x").food(), r.getDouble("q"))) } }
@@ -211,7 +217,7 @@ class Store(ctx: Context) {
         }
     }
 
-    fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial)
+    fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial).put("fast", fastStart).put("notes", JSONObject(notes.toMap()))
         .put("prof", JSONObject().put("male", prof.male).put("age", prof.age).put("ht", prof.ht).put("wt", prof.wt).put("act", prof.act).put("aim", prof.aim).put("goalWt", prof.goalWt))
         .put("rows", JSONArray(rows.map { JSONObject().put("d", it.date).put("m", it.meal).put("q", it.qty).put("x", it.food.js()) }))
         .put("ex", JSONArray(ex.map { JSONObject().put("d", it.date).put("n", it.name).put("m", it.min).put("k", it.kcal) }))
@@ -234,10 +240,10 @@ class MainActivity : ComponentActivity() {
         val store = Store(applicationContext)
         setContent {
             val dark = when (store.theme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
-            val scheme = if (dark) darkColorScheme(primary = Color(0xFF5EEAD4), onPrimary = Color(0xFF042F2A),
-                background = Color(0xFF0A1513), surface = Color(0xFF0A1513), surfaceVariant = Color(0xFF13241F), surfaceContainerHighest = Color(0xFF13241F))
-            else lightColorScheme(primary = Color(0xFF0F766E), secondary = Color(0xFFFFC857),
-                background = Color(0xFFF2F7F6), surface = Color(0xFFF2F7F6), surfaceVariant = Color.White, surfaceContainerHighest = Color.White)
+            val scheme = if (dark) darkColorScheme(primary = Color(0xFF8DBB0A), onPrimary = Color(0xFF0A0C0D),
+                background = Color(0xFF0A0C0D), surface = Color(0xFF0A0C0D), surfaceVariant = Color(0xFF16191B), surfaceContainerHighest = Color(0xFF16191B))
+            else lightColorScheme(primary = Color(0xFF5E8200), secondary = Color(0xFF8DBB0A),
+                background = Color(0xFFF3F5F0), surface = Color(0xFFF3F5F0), surfaceVariant = Color.White, surfaceContainerHighest = Color.White)
             MaterialTheme(colorScheme = scheme, shapes = Shapes(medium = RoundedCornerShape(22.dp), large = RoundedCornerShape(28.dp))) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App(store) }
             }
@@ -245,21 +251,120 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+fun autoMeal() = when (LocalTime.now().hour) { in 0..10 -> 0; in 11..14 -> 1; in 15..16 -> 3; in 17..21 -> 2; else -> 3 }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(s: Store) {
     var tab by remember { mutableIntStateOf(0) }
+    var day by remember { mutableStateOf(LocalDate.now()) }
+    var menu by remember { mutableStateOf(false) }
+    var addMeal by remember { mutableIntStateOf(-1) }
+    var exSheet by remember { mutableStateOf(false) }
+    var wDialog by remember { mutableStateOf(false) }
+    var wText by remember { mutableStateOf("") }
     if (!s.setup) { Box(Modifier.statusBarsPadding().navigationBarsPadding()) { Onboarding(s) }; return }
-    val tabs = listOf("Diary" to Icons.Default.Home, "Exercise" to Icons.Default.Favorite, "Progress" to Icons.Default.Star, "Profile" to Icons.Default.Person)
-    Scaffold(bottomBar = {
-        NavigationBar { tabs.forEachIndexed { i, t -> NavigationBarItem(tab == i, { tab = i }, { Icon(t.second, null) }, label = { Text(t.first) }) } }
-    }) { p -> Box(Modifier.padding(p).statusBarsPadding()) { when (tab) { 0 -> Diary(s); 1 -> Exercise(s); 2 -> Progress(s); else -> Profile(s) } } }
+    val tabs = listOf("Dashboard" to Icons.Default.Home, "Log" to Icons.Default.Edit, "Goals" to Icons.Default.Star, "Me" to Icons.Default.Person)
+    Scaffold(
+        floatingActionButton = { FloatingActionButton({ menu = true }, shape = CircleShape, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { Icon(Icons.Default.Add, "Log") } },
+        floatingActionButtonPosition = FabPosition.Center,
+        bottomBar = { NavigationBar { tabs.forEachIndexed { i, t -> NavigationBarItem(tab == i, { tab = i }, { Icon(t.second, null) }, label = { Text(t.first, maxLines = 1, fontSize = 11.sp) }) } } }
+    ) { p ->
+        Box(Modifier.padding(p).statusBarsPadding()) { when (tab) { 0 -> Dashboard(s); 1 -> Diary(s, day) { day = it }; 2 -> Progress(s); else -> Profile(s) } }
+    }
+    if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
+        Column(Modifier.padding(16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Quick log", style = MaterialTheme.typography.titleLarge)
+            Button({ menu = false; addMeal = autoMeal() }, Modifier.fillMaxWidth()) { Text("Log food or calories") }
+            OutlinedButton({ menu = false; exSheet = true }, Modifier.fillMaxWidth()) { Text("Log exercise") }
+            OutlinedButton({ val k = day.toString(); s.water[k] = minOf(8, (s.water[k] ?: 0) + 1); s.save(); menu = false }, Modifier.fillMaxWidth()) { Text("Add a glass of water") }
+            OutlinedButton({ menu = false; wText = "" ; wDialog = true }, Modifier.fillMaxWidth()) { Text("Log weight") }
+        }
+    }
+    if (addMeal >= 0) AddSheet(s, addMeal, day.toString()) { addMeal = -1 }
+    if (exSheet) ExerciseSheet(s, day.toString()) { exSheet = false }
+    if (wDialog) AlertDialog(onDismissRequest = { wDialog = false }, title = { Text("Log weight") },
+        text = { Num(wText, if (s.imperial) "Weight (lb)" else "Weight (kg)", Modifier.fillMaxWidth()) { wText = it } },
+        confirmButton = { TextButton({ wText.toDoubleOrNull()?.takeIf { it > 0 }?.let { s.weights[LocalDate.now().toString()] = it / (if (s.imperial) 2.20462 else 1.0); s.save() }; wDialog = false }) { Text("Save") } },
+        dismissButton = { TextButton({ wDialog = false }) { Text("Cancel") } })
 }
 
 @Composable
-fun Diary(s: Store) {
-    var day by remember { mutableStateOf(LocalDate.now()) }
+fun Dashboard(s: Store) {
+    val line = MaterialTheme.colorScheme.primary
+    val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
+    val per = days.map { d -> s.rows.filter { it.date == d.toString() } }
+    val cals = per.map { r -> r.sumOf { it.k } }
+    val all = per.flatten()
+    val pk = all.sumOf { it.p } * 4; val ck = all.sumOf { it.c } * 4; val fk = all.sumOf { it.f } * 9
+    val tot = (pk + ck + fk).coerceAtLeast(1.0)
+    val todayK = cals.last().roundToInt()
+    val un = if (s.imperial) 2.20462 else 1.0
+    val first = s.weights.minByOrNull { it.key }?.value
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF030305)).padding(16.dp, 10.dp)) {
+                Image(painterResource(R.drawable.wordmark), "FitnessDay1", Modifier.height(22.dp), alignment = Alignment.CenterStart)
+            }
+        }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+            Text("Calories", style = MaterialTheme.typography.titleMedium)
+            Text(if (todayK <= s.goal) "${s.goal - todayK} under goal today" else "${todayK - s.goal} over goal today", style = MaterialTheme.typography.bodySmall)
+            Canvas(Modifier.fillMaxWidth().height(120.dp).padding(vertical = 8.dp)) {
+                val mx = maxOf(s.goal.toDouble(), cals.max()).toFloat() * 1.1f
+                val bw = size.width / 7
+                cals.forEachIndexed { i, v -> val h = size.height * (v / mx).toFloat(); drawRect(line, Offset(i * bw + bw * 0.15f, size.height - h), Size(bw * 0.7f, h)) }
+                val gy = size.height * (1 - s.goal / mx); drawLine(Color.Gray, Offset(0f, gy), Offset(size.width, gy), 3f)
+            }
+            Row(Modifier.fillMaxWidth()) { days.forEach { Text(it.dayOfWeek.name.take(1), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) } }
+        } } }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Macronutrients (7 days)", style = MaterialTheme.typography.titleMedium)
+            if (all.isEmpty()) Text("No data yet. Log a meal to see your split.", style = MaterialTheme.typography.bodySmall)
+            else listOf(Triple("Protein", pk, Color(0xFFFF8A65)), Triple("Carbs", ck, Color(0xFF5EEAD4)), Triple("Fat", fk, Color(0xFFFFC857))).forEach { m ->
+                Row { Text(m.first, Modifier.weight(1f)); Text("${(m.second / tot * 100).roundToInt()}%") }
+                LinearProgressIndicator(progress = { (m.second / tot).toFloat() }, color = m.third, modifier = Modifier.fillMaxWidth())
+            }
+        } } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(Modifier.weight(1f)) { Column(Modifier.padding(16.dp)) {
+                Text("Streak", style = MaterialTheme.typography.titleMedium)
+                Text("${s.streak()}", fontSize = 36.sp, fontWeight = FontWeight.ExtraBold); Text("days logged", style = MaterialTheme.typography.bodySmall) } }
+            Card(Modifier.weight(1f)) { Column(Modifier.padding(16.dp)) {
+                Text("Weight", style = MaterialTheme.typography.titleMedium)
+                Text("${"%.1f".format(s.weightKg() * un)} ${if (s.imperial) "lb" else "kg"}", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                Text(if (first != null) "${"%+.1f".format((s.weightKg() - first) * un)} since start" else "", style = MaterialTheme.typography.bodySmall) } }
+        } }
+        item { Spacer(Modifier.height(80.dp)) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExerciseSheet(s: Store, date: String, close: () -> Unit) {
+    var pick by remember { mutableStateOf<Pair<String, Double>?>(null) }
+    var mins by remember { mutableStateOf("30") }
+    ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.padding(16.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Log exercise", style = MaterialTheme.typography.titleLarge)
+            val a = pick
+            if (a == null) ACTIVITIES.forEach { x -> ListItem(headlineContent = { Text(x.first) }, modifier = Modifier.clickable { pick = x; mins = "30" }) }
+            else {
+                Text(a.first, style = MaterialTheme.typography.titleMedium)
+                Num(mins, "Minutes", Modifier.fillMaxWidth()) { mins = it }
+                Button({ mins.toIntOrNull()?.takeIf { it > 0 }?.let { m ->
+                    s.ex.add(Ex(date, a.first, m, (a.second * s.weightKg() * m / 60).roundToInt())); s.save(); close() } }, Modifier.fillMaxWidth()) { Text("Log") }
+                TextButton({ pick = null }) { Text("Back") }
+            }
+        }
+    }
+}
+
+@Composable
+fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
     var addMeal by remember { mutableIntStateOf(-1) }
     var edit by remember { mutableStateOf<Row?>(null) }
+    var exSheet by remember { mutableStateOf(false) }
     var editQty by remember { mutableStateOf("") }
     var saveMeal by remember { mutableIntStateOf(-1) }
     var mealName by remember { mutableStateOf("") }
@@ -273,11 +378,13 @@ fun Diary(s: Store) {
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("FitnessDay1", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton({ day = day.minusDays(1) }) { Text("‹") }
-                Text(if (day == LocalDate.now()) "Today" else day.format(DateTimeFormatter.ofPattern("MMM d")))
-                TextButton({ day = day.plusDays(1) }) { Text("›") }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF030305)).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.wordmark), "FitnessDay1", Modifier.height(22.dp).weight(1f), alignment = Alignment.CenterStart)
+                val lime = Color(0xFF8DBB0A)
+                TextButton({ setDay(day.minusDays(1)) }, colors = ButtonDefaults.textButtonColors(contentColor = lime)) { Text("‹", fontSize = 20.sp) }
+                Text(if (day == LocalDate.now()) "Today" else day.format(DateTimeFormatter.ofPattern("MMM d")), color = Color.White)
+                TextButton({ setDay(day.plusDays(1)) }, colors = ButtonDefaults.textButtonColors(contentColor = lime)) { Text("›", fontSize = 20.sp) }
             }
         }
         item { Hero(s, k, burned, left, today) }
@@ -303,6 +410,31 @@ fun Diary(s: Store) {
                 }
             }
         }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+            val exs = s.ex.filter { it.date == key }
+            Row { Text("Exercise", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f)); Text("${exs.sumOf { it.kcal }} kcal") }
+            exs.forEach { e -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${e.name} · ${e.min} min · ${e.kcal} kcal", Modifier.weight(1f))
+                IconButton({ s.ex.remove(e); s.save() }) { Icon(Icons.Default.Delete, "Delete") } } }
+            OutlinedButton({ exSheet = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("+ Add exercise") }
+        } } }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Intermittent fasting", style = MaterialTheme.typography.titleMedium)
+            val now = System.currentTimeMillis()
+            if (s.fastStart > 0) {
+                val h = (now - s.fastStart) / 3600000.0
+                Text("Fasting: ${"%.1f".format(h)} h of 16 h")
+                LinearProgressIndicator(progress = { (h / 16).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                OutlinedButton({ s.fastStart = 0L; s.save() }) { Text("End fast") }
+            } else {
+                Text("Track a 16:8 fasting window.", style = MaterialTheme.typography.bodySmall)
+                Button({ s.fastStart = now; s.save() }) { Text("Start fast now") }
+            }
+        } } }
+        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
+            Text("Daily note", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(s.notes[key] ?: "", { s.notes[key] = it; s.save() }, Modifier.fillMaxWidth(), placeholder = { Text("How did today go?") })
+        } } }
         item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
@@ -322,10 +454,9 @@ fun Diary(s: Store) {
         }
         item { Spacer(Modifier.height(80.dp)) }
     }
-    FloatingActionButton({ addMeal = when (LocalTime.now().hour) { in 0..10 -> 0; in 11..14 -> 1; in 15..16 -> 3; in 17..21 -> 2; else -> 3 } },
-        Modifier.align(Alignment.BottomEnd).padding(16.dp)) { Icon(Icons.Default.Add, "Log food") }
     }
     if (addMeal >= 0) AddSheet(s, addMeal, key) { addMeal = -1 }
+    if (exSheet) ExerciseSheet(s, key) { exSheet = false }
     edit?.let { r -> AlertDialog(onDismissRequest = { edit = null }, title = { Text(r.food.name) },
         text = { Num(editQty, "Servings (${r.food.serving})", Modifier.fillMaxWidth()) { editQty = it } },
         confirmButton = { TextButton({ editQty.toDoubleOrNull()?.takeIf { it > 0 }?.let { q ->
@@ -436,45 +567,20 @@ val ACTIVITIES = listOf("Walking" to 3.5, "Jogging" to 7.0, "Running" to 9.8, "C
     "Dancing" to 5.0, "Basketball" to 6.5, "Strength training" to 5.0, "Yoga" to 3.0, "Housework" to 3.3)
 
 @Composable
-fun Exercise(s: Store) {
-    val key = LocalDate.now().toString()
-    var pick by remember { mutableStateOf<Pair<String, Double>?>(null) }
-    var mins by remember { mutableStateOf("30") }
-    val today = s.ex.filter { it.date == key }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { Text("Exercise", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
-        item { Text("Today: ${today.sumOf { it.kcal }} kcal burned (estimate)", style = MaterialTheme.typography.titleMedium) }
-        items(today) { e ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${e.name} · ${e.min} min · ${e.kcal} kcal", Modifier.weight(1f))
-                IconButton({ s.ex.remove(e); s.save() }) { Icon(Icons.Default.Delete, "Delete") }
-            }
-        }
-        item { Text("Tap an activity to log it", style = MaterialTheme.typography.bodySmall) }
-        items(ACTIVITIES) { a -> ListItem(headlineContent = { Text(a.first) }, modifier = Modifier.clickable { pick = a; mins = "30" }) }
-    }
-    pick?.let { a ->
-        AlertDialog(onDismissRequest = { pick = null }, title = { Text(a.first) },
-            text = { Num(mins, "Minutes", Modifier.fillMaxWidth()) { mins = it } },
-            confirmButton = { TextButton({
-                mins.toIntOrNull()?.takeIf { it > 0 }?.let { m ->
-                    s.ex.add(Ex(key, a.first, m, (a.second * s.weightKg() * m / 60).roundToInt())); s.save(); pick = null }
-            }) { Text("Log") } },
-            dismissButton = { TextButton({ pick = null }) { Text("Cancel") } })
-    }
-}
-
-@Composable
 fun Progress(s: Store) {
     var w by remember { mutableStateOf("") }
     var wv by remember { mutableStateOf("") }
+    var range by remember { mutableIntStateOf(1) }
     val un = if (s.imperial) 2.20462 else 1.0
     val line = MaterialTheme.colorScheme.primary
     val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
     val cals = days.map { d -> s.rows.filter { it.date == d.toString() }.sumOf { it.k } }
-    val ws = s.weights.toSortedMap().values.toList().takeLast(30)
+    val rd = listOf(7, 30, 90, 180, 365, 100000)[range]
+    val ws = s.weights.toSortedMap().filterKeys { it >= LocalDate.now().minusDays(rd.toLong()).toString() }.values.toList()
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Progress", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
+        item { Text("Goals", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }
+        item { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("1W", "1M", "3M", "6M", "1Y", "All").forEachIndexed { i, t -> FilterChip(range == i, { range = i }, { Text(t) }) } } }
         item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
             Text("Weight (kg)", style = MaterialTheme.typography.titleMedium)
             if (ws.size >= 2) {
@@ -506,7 +612,12 @@ fun Progress(s: Store) {
             Text("Last 7 days: ${stats(s, 7)}"); Text("Last 30 days: ${stats(s, 30)}")
         } } }
         item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Goal weight", style = MaterialTheme.typography.titleMedium); Text(goalText(s))
+            Text("Journey", style = MaterialTheme.typography.titleMedium); Text(goalText(s))
+            val gw = s.prof.goalWt.toDoubleOrNull(); val st = s.weights.minByOrNull { it.key }?.value
+            if (gw != null && st != null && abs(st - gw) > 0.1) {
+                LinearProgressIndicator(progress = { ((st - s.weightKg()) / (st - gw)).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                Text("${"%.1f".format(st)} kg start → ${"%.1f".format(gw)} kg goal", style = MaterialTheme.typography.bodySmall)
+            }
         } } }
         item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Waist (cm)", style = MaterialTheme.typography.titleMedium)
@@ -558,7 +669,7 @@ fun commit(s: Store, p: Prof) {
     p.wt.toDoubleOrNull()?.let { s.weights[LocalDate.now().toString()] = it }
     s.save()
 }
-val HERO = Brush.linearGradient(listOf(Color(0xFF0B3B35), Color(0xFF14705F)))
+val HERO = Brush.linearGradient(listOf(Color(0xFF0D1008), Color(0xFF26360A)))
 val SOFT = Color(0xB3FFFFFF)
 
 @Composable
@@ -570,7 +681,7 @@ fun Hero(s: Store, k: Double, burned: Int, left: Int, today: List<Row>) {
                 Canvas(Modifier.fillMaxSize()) {
                     val st = Stroke(18f, cap = StrokeCap.Round); val tl = Offset(9f, 9f); val sz = Size(size.width - 18f, size.height - 18f)
                     drawArc(color = Color(0x33FFFFFF), startAngle = -90f, sweepAngle = 360f, useCenter = false, topLeft = tl, size = sz, style = st)
-                    drawArc(color = if (left < 0) Color(0xFFFF8A65) else Color(0xFFFFC857), startAngle = -90f, sweepAngle = 360f * frac, useCenter = false, topLeft = tl, size = sz, style = st)
+                    drawArc(color = if (left < 0) Color(0xFFFF8A65) else Color(0xFF8DBB0A), startAngle = -90f, sweepAngle = 360f * frac, useCenter = false, topLeft = tl, size = sz, style = st)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${abs(left)}", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
@@ -646,7 +757,10 @@ fun Onboarding(s: Store) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (step) {
                 0 -> {
-                    Text("Welcome to FitnessDay1", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Image(painterResource(R.drawable.logo), "FitnessDay1 logo", Modifier.size(170.dp).clip(RoundedCornerShape(28.dp)))
+                    }
+                    Text("Welcome!", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
                     Text("Free and simple calorie tracking. Let's calculate your daily calories (TDEE). First, a little about you.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(p.male, { p = p.copy(male = true) }, { Text("Male") }); FilterChip(!p.male, { p = p.copy(male = false) }, { Text("Female") })
