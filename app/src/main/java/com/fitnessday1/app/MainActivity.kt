@@ -29,6 +29,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.style.TextAlign
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -251,7 +256,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-fun autoMeal() = when (LocalTime.now().hour) { in 0..10 -> 0; in 11..14 -> 1; in 15..16 -> 3; in 17..21 -> 2; else -> 3 }
+@Composable
+fun Tile(emoji: String, label: String, color: Color, click: () -> Unit) {
+    Column(Modifier.width(72.dp).clickable { click() }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(color), contentAlignment = Alignment.Center) { Text(emoji, fontSize = 26.sp) }
+        Text(label, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -261,81 +272,140 @@ fun App(s: Store) {
     var menu by remember { mutableStateOf(false) }
     var addMeal by remember { mutableIntStateOf(-1) }
     var exSheet by remember { mutableStateOf(false) }
-    var wDialog by remember { mutableStateOf(false) }
-    var wText by remember { mutableStateOf("") }
+    var dlg by remember { mutableIntStateOf(0) }
+    var txt by remember { mutableStateOf("") }
+    var goalType by remember { mutableIntStateOf(0) }
     if (!s.setup) { Box(Modifier.statusBarsPadding().navigationBarsPadding()) { Onboarding(s) }; return }
-    val tabs = listOf("Dashboard" to Icons.Default.Home, "Log" to Icons.Default.Edit, "Goals" to Icons.Default.Star, "Me" to Icons.Default.Person)
-    Scaffold(
-        floatingActionButton = { FloatingActionButton({ menu = true }, shape = CircleShape, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { Icon(Icons.Default.Add, "Log") } },
-        floatingActionButtonPosition = FabPosition.Center,
-        bottomBar = { NavigationBar { tabs.forEachIndexed { i, t -> NavigationBarItem(tab == i, { tab = i }, { Icon(t.second, null) }, label = { Text(t.first, maxLines = 1, fontSize = 11.sp) }) } } }
-    ) { p ->
+    val items = listOf(0 to ("Dashboard" to Icons.Default.Home), 1 to ("Log" to Icons.Default.Edit), -1 to ("" to Icons.Default.Add),
+        2 to ("Goals" to Icons.Default.Star), 3 to ("Me" to Icons.Default.Person))
+    Scaffold(bottomBar = {
+        Box(contentAlignment = Alignment.TopCenter) {
+            NavigationBar {
+                items.forEach { (i, t) ->
+                    if (i < 0) Spacer(Modifier.weight(1f))
+                    else NavigationBarItem(tab == i, { tab = i }, { Icon(t.second, null) }, label = { Text(t.first, maxLines = 1, fontSize = 11.sp) })
+                }
+            }
+            FloatingActionButton({ menu = true }, Modifier.offset(y = (-14).dp), shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) { Icon(Icons.Default.Add, "Log") }
+        }
+    }) { p ->
         Box(Modifier.padding(p).statusBarsPadding()) { when (tab) { 0 -> Dashboard(s); 1 -> Diary(s, day) { day = it }; 2 -> Progress(s); else -> Profile(s) } }
     }
     if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
-        Column(Modifier.padding(16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Quick log", style = MaterialTheme.typography.titleLarge)
-            Button({ menu = false; addMeal = autoMeal() }, Modifier.fillMaxWidth()) { Text("Log food or calories") }
-            OutlinedButton({ menu = false; exSheet = true }, Modifier.fillMaxWidth()) { Text("Log exercise") }
-            OutlinedButton({ val k = day.toString(); s.water[k] = minOf(8, (s.water[k] ?: 0) + 1); s.save(); menu = false }, Modifier.fillMaxWidth()) { Text("Add a glass of water") }
-            OutlinedButton({ menu = false; wText = "" ; wDialog = true }, Modifier.fillMaxWidth()) { Text("Log weight") }
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Health", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tile("⚖️", "Weight", Color(0xFF3B82F6)) { menu = false; txt = ""; dlg = 1 }
+                Tile("📝", "Note", Color(0xFF8B5CF6)) { menu = false; txt = s.notes[day.toString()] ?: ""; dlg = 2 }
+                Tile("🎯", "New goal", Color(0xFF65A30D)) { menu = false; txt = ""; goalType = 0; dlg = 3 }
+            }
+            Text("Food and exercise", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MEALS.forEachIndexed { i, m ->
+                    Tile(listOf("🌅", "☀️", "🌙", "🍎")[i], m, listOf(Color(0xFFF59E0B), Color(0xFF06B6D4), Color(0xFF6366F1), Color(0xFFEC4899))[i]) { menu = false; addMeal = i }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tile("🏃", "Exercise", Color(0xFF10B981)) { menu = false; exSheet = true }
+                Tile("💧", "Water", Color(0xFF38BDF8)) { val k = day.toString(); s.water[k] = minOf(8, (s.water[k] ?: 0) + 1); s.save(); menu = false }
+            }
         }
     }
     if (addMeal >= 0) AddSheet(s, addMeal, day.toString()) { addMeal = -1 }
     if (exSheet) ExerciseSheet(s, day.toString()) { exSheet = false }
-    if (wDialog) AlertDialog(onDismissRequest = { wDialog = false }, title = { Text("Log weight") },
-        text = { Num(wText, if (s.imperial) "Weight (lb)" else "Weight (kg)", Modifier.fillMaxWidth()) { wText = it } },
-        confirmButton = { TextButton({ wText.toDoubleOrNull()?.takeIf { it > 0 }?.let { s.weights[LocalDate.now().toString()] = it / (if (s.imperial) 2.20462 else 1.0); s.save() }; wDialog = false }) { Text("Save") } },
-        dismissButton = { TextButton({ wDialog = false }) { Text("Cancel") } })
+    if (dlg > 0) AlertDialog(onDismissRequest = { dlg = 0 },
+        title = { Text(when (dlg) { 1 -> "Log weight"; 2 -> "Note"; else -> "New goal" }) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (dlg == 3) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(goalType == 0, { goalType = 0 }, { Text("Daily calories") }); FilterChip(goalType == 1, { goalType = 1 }, { Text("Goal weight") }) }
+            if (dlg == 2) OutlinedTextField(txt, { txt = it }, Modifier.fillMaxWidth(), placeholder = { Text("How did today go?") })
+            else Num(txt, if (dlg == 1) (if (s.imperial) "Weight (lb)" else "Weight (kg)") else if (goalType == 0) "Calories per day" else "Goal weight (kg)", Modifier.fillMaxWidth()) { txt = it }
+        } },
+        confirmButton = { TextButton({
+            when (dlg) {
+                1 -> txt.toDoubleOrNull()?.takeIf { it > 0 }?.let { s.weights[LocalDate.now().toString()] = it / (if (s.imperial) 2.20462 else 1.0) }
+                2 -> s.notes[day.toString()] = txt
+                else -> if (goalType == 0) txt.toIntOrNull()?.takeIf { it in 800..6000 }?.let { s.goal = it }
+                        else txt.toDoubleOrNull()?.takeIf { it > 0 }?.let { s.prof = s.prof.copy(goalWt = it.toString()) }
+            }
+            s.save(); dlg = 0 }) { Text("Save") } },
+        dismissButton = { TextButton({ dlg = 0 }) { Text("Cancel") } })
+}
+
+@Composable
+fun CalBar(s: Store, k: Double, burned: Int, left: Int) {
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("${abs(left)}", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+            Text(if (left < 0) " kcal over" else " kcal left", Modifier.padding(bottom = 6.dp).weight(1f))
+            val st = s.streak(); if (st > 0) Text("🔥 $st", fontWeight = FontWeight.Bold)
+        }
+        LinearProgressIndicator(progress = { (k / (s.goal + burned)).toFloat().coerceIn(0f, 1f) },
+            color = if (left < 0) Color(0xFFFF8A65) else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)))
+        Row { Text("Goal ${s.goal}", Modifier.weight(1f)); Text("Food ${k.roundToInt()}", Modifier.weight(1f)); Text("Exercise +$burned") }
+    } }
 }
 
 @Composable
 fun Dashboard(s: Store) {
-    val line = MaterialTheme.colorScheme.primary
+    val lime = MaterialTheme.colorScheme.primary
     val days = (6 downTo 0).map { LocalDate.now().minusDays(it.toLong()) }
     val per = days.map { d -> s.rows.filter { it.date == d.toString() } }
-    val cals = per.map { r -> r.sumOf { it.k } }
-    val all = per.flatten()
+    val all = per.flatten(); val logged = per.filter { it.isNotEmpty() }
+    val avg = if (logged.isEmpty()) 0 else logged.map { r -> r.sumOf { it.k } }.average().roundToInt()
     val pk = all.sumOf { it.p } * 4; val ck = all.sumOf { it.c } * 4; val fk = all.sumOf { it.f } * 9
     val tot = (pk + ck + fk).coerceAtLeast(1.0)
-    val todayK = cals.last().roundToInt()
+    val eaten = per.last().sumOf { it.k }
+    val burned = s.ex.filter { it.date == LocalDate.now().toString() }.sumOf { it.kcal }
+    val left = s.goal - eaten.roundToInt() + burned
+    val frac = (eaten / (s.goal + burned)).toFloat().coerceIn(0f, 1f)
     val un = if (s.imperial) 2.20462 else 1.0
     val first = s.weights.minByOrNull { it.key }?.value
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF030305)).padding(16.dp, 10.dp)) {
-                Image(painterResource(R.drawable.wordmark), "FitnessDay1", Modifier.height(22.dp), alignment = Alignment.CenterStart)
-            }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF030305)).padding(16.dp, 10.dp)) {
+            Image(painterResource(R.drawable.wordmark), "FitnessDay1", Modifier.height(22.dp), alignment = Alignment.CenterStart)
         }
-        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
-            Text("Calories", style = MaterialTheme.typography.titleMedium)
-            Text(if (todayK <= s.goal) "${s.goal - todayK} under goal today" else "${todayK - s.goal} over goal today", style = MaterialTheme.typography.bodySmall)
-            Canvas(Modifier.fillMaxWidth().height(120.dp).padding(vertical = 8.dp)) {
-                val mx = maxOf(s.goal.toDouble(), cals.max()).toFloat() * 1.1f
-                val bw = size.width / 7
-                cals.forEachIndexed { i, v -> val h = size.height * (v / mx).toFloat(); drawRect(line, Offset(i * bw + bw * 0.15f, size.height - h), Size(bw * 0.7f, h)) }
-                val gy = size.height * (1 - s.goal / mx); drawLine(Color.Gray, Offset(0f, gy), Offset(size.width, gy), 3f)
+        Card(Modifier.fillMaxWidth()) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val st = Stroke(20f, cap = StrokeCap.Round); val tl = Offset(10f, 10f); val sz = Size(size.width - 20f, size.height - 20f)
+                    drawArc(color = lime.copy(alpha = 0.18f), startAngle = -90f, sweepAngle = 360f, useCenter = false, topLeft = tl, size = sz, style = st)
+                    drawArc(color = if (left < 0) Color(0xFFFF8A65) else lime, startAngle = -90f, sweepAngle = 360f * frac, useCenter = false, topLeft = tl, size = sz, style = st)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${abs(left)}", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(if (left < 0) "kcal over" else "kcal left", fontSize = 12.sp)
+                }
             }
-            Row(Modifier.fillMaxWidth()) { days.forEach { Text(it.dayOfWeek.name.take(1), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) } }
-        } } }
-        item { Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Macronutrients (7 days)", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(20.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Calories today", style = MaterialTheme.typography.titleMedium)
+                Text("Goal ${s.goal}"); Text("Food ${eaten.roundToInt()}"); Text("Exercise +$burned")
+                Text("7-day avg $avg kcal", style = MaterialTheme.typography.bodySmall)
+            }
+        } }
+        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Macros (7 days)", style = MaterialTheme.typography.titleMedium)
             if (all.isEmpty()) Text("No data yet. Log a meal to see your split.", style = MaterialTheme.typography.bodySmall)
             else listOf(Triple("Protein", pk, Color(0xFFFF8A65)), Triple("Carbs", ck, Color(0xFF5EEAD4)), Triple("Fat", fk, Color(0xFFFFC857))).forEach { m ->
-                Row { Text(m.first, Modifier.weight(1f)); Text("${(m.second / tot * 100).roundToInt()}%") }
-                LinearProgressIndicator(progress = { (m.second / tot).toFloat() }, color = m.third, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(m.first, Modifier.width(64.dp), fontSize = 13.sp)
+                    LinearProgressIndicator(progress = { (m.second / tot).toFloat() }, color = m.third, modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)))
+                    Text("${(m.second / tot * 100).roundToInt()}%", Modifier.width(44.dp), textAlign = TextAlign.End, fontSize = 13.sp)
+                }
             }
-        } } }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Card(Modifier.weight(1f)) { Column(Modifier.padding(16.dp)) {
+        } }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(Modifier.weight(1f)) { Column(Modifier.padding(14.dp)) {
                 Text("Streak", style = MaterialTheme.typography.titleMedium)
-                Text("${s.streak()}", fontSize = 36.sp, fontWeight = FontWeight.ExtraBold); Text("days logged", style = MaterialTheme.typography.bodySmall) } }
-            Card(Modifier.weight(1f)) { Column(Modifier.padding(16.dp)) {
+                Text("${s.streak()}", fontSize = 32.sp, fontWeight = FontWeight.ExtraBold); Text("days logged", style = MaterialTheme.typography.bodySmall) } }
+            Card(Modifier.weight(1f)) { Column(Modifier.padding(14.dp)) {
                 Text("Weight", style = MaterialTheme.typography.titleMedium)
                 Text("${"%.1f".format(s.weightKg() * un)} ${if (s.imperial) "lb" else "kg"}", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
                 Text(if (first != null) "${"%+.1f".format((s.weightKg() - first) * un)} since start" else "", style = MaterialTheme.typography.bodySmall) } }
-        } }
-        item { Spacer(Modifier.height(80.dp)) }
+        }
     }
 }
 
@@ -387,7 +457,7 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
                 TextButton({ setDay(day.plusDays(1)) }, colors = ButtonDefaults.textButtonColors(contentColor = lime)) { Text("›", fontSize = 20.sp) }
             }
         }
-        item { Hero(s, k, burned, left, today) }
+        item { CalBar(s, k, burned, left) }
         if (today.isEmpty() && yRows.isNotEmpty()) item {
             OutlinedButton({ yRows.forEach { s.rows.add(it.copy(date = key)) }; s.save() }, Modifier.fillMaxWidth()) { Text("Copy yesterday's meals") }
         }
@@ -492,15 +562,18 @@ fun Num(v: String, label: String, m: Modifier = Modifier, on: (String) -> Unit) 
 fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
     var meal by remember { mutableIntStateOf(meal0) }
     var q by remember { mutableStateOf("") }
+    var tab by remember { mutableIntStateOf(0) }
     var pick by remember { mutableStateOf<Food?>(null) }
     var qty by remember { mutableStateOf("1") }
     var mode by remember { mutableIntStateOf(0) }
+    var added by remember { mutableIntStateOf(0) }
+    val done = remember { mutableStateListOf<String>() }
     var cn by remember { mutableStateOf("") }; var ck by remember { mutableStateOf("") }
     var cp by remember { mutableStateOf("") }; var cc by remember { mutableStateOf("") }; var cf by remember { mutableStateOf("") }
-    fun add(f: Food, n: Double) { s.rows.add(Row(date, meal, f, n)); s.save(); close() }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf("") }
+    fun add(f: Food, n: Double) { s.rows.add(Row(date, meal, f, n)); s.save(); added++; done.add(f.name); pick = null; mode = 0 }
     fun scan() {
         msg = ""
         GmsBarcodeScanning.getClient(ctx).startScan().addOnSuccessListener { b ->
@@ -512,52 +585,82 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
             }
         }.addOnFailureListener { msg = "Scanner unavailable on this device." }
     }
+    val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { q = it; tab = 0 }
+    }
     val recent = s.rows.reversed().map { it.food }.distinct().take(8)
-    ModalBottomSheet(onDismissRequest = close) {
-        Column(Modifier.padding(16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MEALS.forEachIndexed { i, m -> FilterChip(meal == i, { meal = i }, { Text(m, maxLines = 1) }) }
-            }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxHeight(0.92f).padding(horizontal = 16.dp).navigationBarsPadding()) {
             val f = pick
             if (f != null) {
-                Text("${f.name} (${f.serving}): ${f.kcal.roundToInt()} kcal")
-                Num(qty, "Servings (e.g. 1.5)", Modifier.fillMaxWidth()) { qty = it }
-                Button({ qty.toDoubleOrNull()?.takeIf { it > 0 }?.let { add(f, it) } }, Modifier.fillMaxWidth()) { Text("Add to ${MEALS[meal]}") }
-                TextButton({ if (f.name in s.favs) s.favs.remove(f.name) else s.favs.add(f.name); s.save() }) { Text(if (f.name in s.favs) "★ Favorite" else "☆ Add to favorites") }
-                TextButton({ pick = null }) { Text("Back") }
-            } else if (mode == 1) {
-                OutlinedTextField(cn, { cn = it }, label = { Text("Food name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Num(ck, "Calories (kcal)", Modifier.fillMaxWidth()) { ck = it }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Num(cp, "Protein g", Modifier.weight(1f)) { cp = it }
-                    Num(cc, "Carbs g", Modifier.weight(1f)) { cc = it }
-                    Num(cf, "Fat g", Modifier.weight(1f)) { cf = it }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(f.name, style = MaterialTheme.typography.titleLarge)
+                    Text("${f.serving}: ${f.kcal.roundToInt()} cal · P ${f.p.roundToInt()} g · C ${f.c.roundToInt()} g · F ${f.f.roundToInt()} g")
+                    Num(qty, "Servings (e.g. 1.5)", Modifier.fillMaxWidth()) { qty = it }
+                    Button({ qty.toDoubleOrNull()?.takeIf { it > 0 }?.let { add(f, it) } }, Modifier.fillMaxWidth()) { Text("Add to ${MEALS[meal]}") }
+                    TextButton({ if (f.name in s.favs) s.favs.remove(f.name) else s.favs.add(f.name); s.save() }) { Text(if (f.name in s.favs) "★ Favorite" else "☆ Add to favorites") }
+                    TextButton({ pick = null }) { Text("Back") }
                 }
-                Button({
-                    val k = ck.toDoubleOrNull()
-                    if (cn.isNotBlank() && k != null) {
-                        val nf = F(cn.trim(), "1 serving", k, cp.toDoubleOrNull() ?: 0, cc.toDoubleOrNull() ?: 0, cf.toDoubleOrNull() ?: 0)
-                        s.custom.add(0, nf); add(nf, 1.0)
+            } else if (mode == 1) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Create food", style = MaterialTheme.typography.titleLarge)
+                    OutlinedTextField(cn, { cn = it }, label = { Text("Food name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Num(ck, "Calories (kcal)", Modifier.fillMaxWidth()) { ck = it }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Num(cp, "Protein g", Modifier.weight(1f)) { cp = it }
+                        Num(cc, "Carbs g", Modifier.weight(1f)) { cc = it }
+                        Num(cf, "Fat g", Modifier.weight(1f)) { cf = it }
                     }
-                }, Modifier.fillMaxWidth()) { Text("Save and add") }
-                TextButton({ mode = 0 }) { Text("Back") }
+                    Button({
+                        val k = ck.toDoubleOrNull()
+                        if (cn.isNotBlank() && k != null) {
+                            val nf = F(cn.trim(), "1 serving", k, cp.toDoubleOrNull() ?: 0, cc.toDoubleOrNull() ?: 0, cf.toDoubleOrNull() ?: 0)
+                            s.custom.add(0, nf); add(nf, 1.0)
+                        }
+                    }, Modifier.fillMaxWidth()) { Text("Save and add") }
+                    TextButton({ mode = 0 }) { Text("Back") }
+                }
             } else if (mode == 2) {
-                Text("Just know the calories? Enter them here.", style = MaterialTheme.typography.bodySmall)
-                Num(ck, "Calories (kcal)", Modifier.fillMaxWidth()) { ck = it }
-                Button({ ck.toDoubleOrNull()?.let { add(F("Quick add", "calories", it, 0, 0, 0), 1.0) } }, Modifier.fillMaxWidth()) { Text("Add") }
-                TextButton({ mode = 0 }) { Text("Back") }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Quick add calories", style = MaterialTheme.typography.titleLarge)
+                    Num(ck, "Calories (kcal)", Modifier.fillMaxWidth()) { ck = it }
+                    Button({ ck.toDoubleOrNull()?.let { add(F("Quick add", "calories", it, 0, 0, 0), 1.0) } }, Modifier.fillMaxWidth()) { Text("Add") }
+                    TextButton({ mode = 0 }) { Text("Back") }
+                }
             } else {
-                Button({ scan() }, Modifier.fillMaxWidth()) { Text("Scan barcode") }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MEALS.forEachIndexed { i, m -> FilterChip(meal == i, { meal = i }, { Text(m, maxLines = 1) }) }
+                }
+                Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ msg = ""; runCatching { speak.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }.onFailure { msg = "Voice input unavailable on this device." } }, Modifier.weight(1f)) { Text("🎤 Speak") }
+                    OutlinedButton({ scan() }, Modifier.weight(1f)) { Text("📷 Scan") }
+                }
+                OutlinedTextField(q, { q = it }, placeholder = { Text("Search foods") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Search", "My foods", "Meals", "Favorites").forEachIndexed { i, t -> FilterChip(tab == i, { tab = i }, { Text(t) }) }
+                }
                 if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(q, { q = it }, label = { Text("Search foods") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items((recent + s.custom + FOODS).distinct().sortedByDescending { it.name in s.favs }.filter { it.name.contains(q, true) }) { x ->
-                        ListItem(headlineContent = { Text((if (x.name in s.favs) "★ " else "") + x.name) }, supportingContent = { Text(x.serving) },
-                            trailingContent = { Text("${x.kcal.roundToInt()} kcal") },
+                val base = when (tab) {
+                    1 -> s.custom.filter { it.serving != "1 meal" }
+                    2 -> s.custom.filter { it.serving == "1 meal" }
+                    3 -> (s.custom + FOODS).filter { it.name in s.favs }
+                    else -> (if (q.isBlank()) recent else emptyList()) + s.custom + FOODS
+                }
+                val shown = base.distinct().filter { it.name.contains(q, true) }.sortedByDescending { it.name in s.favs }.take(60)
+                LazyColumn(Modifier.weight(1f)) {
+                    if (shown.isEmpty()) item { Text("Nothing here yet.", Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall) }
+                    items(shown) { x ->
+                        ListItem(headlineContent = { Text((if (x.name in s.favs) "★ " else "") + x.name) },
+                            supportingContent = { Text("${x.kcal.roundToInt()} cal · ${x.serving}") },
+                            trailingContent = { if (x.name in done) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.clickable { pick = x; qty = "1" })
                     }
+                    item { Row { TextButton({ mode = 1 }) { Text("Create food") }; TextButton({ mode = 2; ck = "" }) { Text("Quick add calories") } } }
                 }
-                Row { TextButton({ mode = 1 }) { Text("Create food") }; TextButton({ mode = 2; ck = "" }) { Text("Quick add calories") } }
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(MEALS[meal] + if (added > 0) " · $added added" else "", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Button({ close() }) { Text("Done") }
             }
         }
     }
@@ -743,40 +846,64 @@ fun Choice(title: String, sub: String, on: Boolean, click: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Wheel(items: List<String>, start: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    val st = rememberLazyListState(start)
+    val fling = rememberSnapFlingBehavior(st)
+    val ctr by remember { derivedStateOf {
+        val li = st.layoutInfo; val mid = (li.viewportStartOffset + li.viewportEndOffset) / 2
+        li.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - mid) }?.index ?: start
+    } }
+    LaunchedEffect(st.isScrollInProgress) { if (!st.isScrollInProgress) onPick(ctr.coerceIn(items.indices)) }
+    Box(modifier.height(132.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)))
+        LazyColumn(state = st, flingBehavior = fling, contentPadding = PaddingValues(vertical = 44.dp), modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(items) { i, t ->
+                Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+                    Text(t, fontSize = if (i == ctr) 22.sp else 16.sp, fontWeight = if (i == ctr) FontWeight.Bold else FontWeight.Normal,
+                        color = LocalContentColor.current.copy(alpha = if (i == ctr) 1f else 0.5f))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun Onboarding(s: Store) {
     var step by remember { mutableIntStateOf(0) }
     var p by remember { mutableStateOf(s.prof) }
-    val ok = when (step) {
-        0 -> (p.age.toDoubleOrNull() ?: 0.0) in 10.0..100.0
-        1 -> (p.ht.toDoubleOrNull() ?: 0.0) > 50 && (p.wt.toDoubleOrNull() ?: 0.0) > 20
-        else -> true
-    }
+    val ok = step != 0 || ((p.age.toIntOrNull() ?: 0) >= 18 && (p.ht.toDoubleOrNull() ?: 0.0) > 50 && (p.wt.toDoubleOrNull() ?: 0.0) > 20)
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        LinearProgressIndicator(progress = { (step + 1) / 5f }, modifier = Modifier.fillMaxWidth())
+        LinearProgressIndicator(progress = { (step + 1) / 4f }, modifier = Modifier.fillMaxWidth())
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (step) {
                 0 -> {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Image(painterResource(R.drawable.logo), "FitnessDay1 logo", Modifier.size(170.dp).clip(RoundedCornerShape(28.dp)))
+                        Image(painterResource(R.drawable.logo), "FitnessDay1 logo", Modifier.size(110.dp).clip(RoundedCornerShape(24.dp)))
                     }
                     Text("Welcome!", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    Text("Free and simple calorie tracking. Let's calculate your daily calories (TDEE). First, a little about you.")
+                    Text("Tell us about you. Scroll to pick your age and height. We use this to calculate your daily calories (TDEE).")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(p.male, { p = p.copy(male = true) }, { Text("Male") }); FilterChip(!p.male, { p = p.copy(male = false) }, { Text("Female") })
                     }
-                    Num(p.age, "Age (years)", Modifier.fillMaxWidth()) { p = p.copy(age = it) }
-                }
-                1 -> {
-                    Text("Your body", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    Num(p.ht, "Height (cm)", Modifier.fillMaxWidth()) { p = p.copy(ht = it) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Age (18+)", style = MaterialTheme.typography.bodySmall)
+                            Wheel((18..80).map { "$it" }, (p.age.toIntOrNull() ?: 25) - 18) { p = p.copy(age = (18 + it).toString()) }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Height", style = MaterialTheme.typography.bodySmall)
+                            Wheel((120..220).map { "$it cm" }, (p.ht.toIntOrNull() ?: 165) - 120) { p = p.copy(ht = (120 + it).toString()) }
+                        }
+                    }
                     Num(p.wt, "Weight (kg)", Modifier.fillMaxWidth()) { p = p.copy(wt = it) }
                 }
-                2 -> {
+                1 -> {
                     Text("How active are you?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
                     ACTS.forEachIndexed { i, a -> Choice(a.first, a.second, p.act == i) { p = p.copy(act = i) } }
                 }
-                3 -> {
+                2 -> {
                     Text("What is your goal?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
                     AIMS.forEachIndexed { i, a -> Choice(a.first, a.second, p.aim == i) { p = p.copy(aim = i) } }
                 }
@@ -789,7 +916,7 @@ fun Onboarding(s: Store) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step > 0) OutlinedButton({ step-- }, Modifier.weight(1f)) { Text("Back") }
-            Button({ if (step < 4) step++ else commit(s, p) }, Modifier.weight(2f), enabled = ok) { Text(if (step < 4) "Continue" else "Start tracking") }
+            Button({ if (step < 3) step++ else commit(s, p) }, Modifier.weight(2f), enabled = ok) { Text(if (step < 3) "Continue" else "Start tracking") }
         }
     }
 }
