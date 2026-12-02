@@ -31,7 +31,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
 import java.time.format.TextStyle
 import java.util.Locale
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -54,7 +56,8 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-data class Food(val name: String, val serving: String, val kcal: Double, val p: Double, val c: Double, val f: Double)
+data class Food(val name: String, val serving: String, val kcal: Double, val p: Double, val c: Double, val f: Double,
+                val fiber: Double = -1.0, val sugar: Double = -1.0, val sodium: Double = -1.0)
 data class Ex(val date: String, val name: String, val min: Int, val kcal: Int)
 data class Prof(val male: Boolean = true, val age: String = "", val ht: String = "", val wt: String = "", val act: Int = 1, val aim: Int = 2, val goalWt: String = "")
 data class Row(val date: String, val meal: Int, val food: Food, val qty: Double) {
@@ -62,10 +65,13 @@ data class Row(val date: String, val meal: Int, val food: Food, val qty: Double)
     val p get() = food.p * qty
     val c get() = food.c * qty
     val f get() = food.f * qty
+    val fiber get() = food.fiber.coerceAtLeast(0.0) * qty
+    val sugar get() = food.sugar.coerceAtLeast(0.0) * qty
+    val sodium get() = food.sodium.coerceAtLeast(0.0) * qty
 }
 
-fun F(n: String, s: String, k: Number, p: Number, c: Number, f: Number) =
-    Food(n, s, k.toDouble(), p.toDouble(), c.toDouble(), f.toDouble())
+fun F(n: String, s: String, k: Number, p: Number, c: Number, f: Number, fi: Number = -1, su: Number = -1, so: Number = -1) =
+    Food(n, s, k.toDouble(), p.toDouble(), c.toDouble(), f.toDouble(), fi.toDouble(), su.toDouble(), so.toDouble())
 
 val MEALS = listOf("Breakfast", "Lunch", "Dinner", "Snacks")
 val BASE = listOf(
@@ -179,11 +185,149 @@ Avocado|half|160|2|9|15
 Egg whites|3 whites|50|11|0.6|0
 Cooking oil|1 tbsp|120|0|0|14
 Sugar|1 tsp|16|0|4|0
-""".lines().filter { it.isNotBlank() }.map { l -> val x = l.split("|"); F(x[0], x[1], x[2].toDouble(), x[3].toDouble(), x[4].toDouble(), x[5].toDouble()) }
+Nilagang baka|1 bowl|300|28|15|14|3|4|700
+Sinigang na hipon|1 bowl|180|18|10|7|2|3|800
+Sinampalukang manok|1 bowl|240|22|9|13|2|3|750
+Paksiw na isda|1 serving|200|24|4|9|1|2|900
+Pesang isda|1 bowl|160|22|6|5|1|2|650
+Ginataang gulay|1 cup|200|5|14|14|4|4|450
+Ginisang ampalaya|1 cup|110|5|8|7|3|3|480
+Ginisang sayote|1 cup|90|3|9|5|2|3|400
+Tortang talong|1 piece|170|8|8|12|3|4|380
+Tortang giniling|1 piece|230|14|6|16|1|2|500
+Ukoy|3 pieces|260|9|24|15|2|2|420
+Crispy pata|100 g|420|24|0|36|0|0|500
+Bagnet|100 g|480|22|0|43|0|0|550
+Fried pork chop|1 piece|320|24|8|21|0|0|500
+Pork steak|1 serving|300|24|8|19|1|4|700
+Hamonado|1 serving|340|20|20|20|0|18|800
+Beef pares|1 bowl|480|26|42|22|2|10|1100
+Bicol express|1 serving|420|20|8|36|2|3|750
+Pork binagoongan|1 serving|440|22|9|36|2|4|1400
+Kinilaw|1 serving|150|22|6|4|1|2|600
+Grilled squid|100 g|140|22|3|4|0|0|480
+Grilled bangus|1 piece|280|30|2|17|0|0|420
+Chicken inasal|1 piece|340|28|6|22|0|2|600
+Chicken pastel|1 serving|360|20|22|20|3|4|700
+Chicken sopas|1 bowl|300|14|34|11|2|5|800
+Chicken nuggets|5 pieces|290|14|18|18|1|0|520
+Pancit malabon|1 plate|420|18|52|15|3|3|900
+Pancit habhab|1 plate|350|10|52|12|3|3|850
+Garlic rice|1 cup|260|4|43|8|1|0|250
+Arroz a la cubana|1 plate|620|28|62|28|4|10|950
+Puto bumbong|2 pieces|220|3|42|4|2|10|60
+Palitaw|3 pieces|180|2|32|5|2|10|50
+Cassava cake|1 slice|240|3|38|9|2|18|90
+Sapin-sapin|1 slice|200|2|40|4|1|18|80
+Maja blanca|1 slice|230|3|35|9|1|16|90
+Ginataang bilo-bilo|1 bowl|300|3|52|9|3|22|60
+Ube halaya|half cup|230|3|40|7|3|24|60
+Buko pie|1 slice|340|4|44|17|2|20|200
+Spanish bread|1 piece|230|5|35|8|1|14|230
+Monay|1 piece|180|5|33|3|1|3|300
+Hopia|1 piece|150|3|23|5|1|9|60
+Egg pie|1 slice|290|6|30|16|1|16|230
+Balut|1 egg|190|14|1|14|0|0|200
+Penoy|1 egg|150|12|1|10|0|0|130
+Squid balls|5 pieces|120|6|14|4|0|1|380
+Chicharon|30 g|160|9|0|13|0|0|370
+Brewed coffee, black|1 cup|2|0|0|0|0|0|5
+Coffee with milk and sugar|1 cup|90|2|14|3|0|12|35
+Green tea|1 cup|2|0|0|0|0|0|2
+Orange juice|1 cup|110|2|26|0|0|21|2
+Sports drink|500 ml|110|0|28|0|0|26|200
+Chocolate malt drink|1 glass|160|5|28|3|1|20|90
+Chocolate milk|1 cup|210|8|26|8|1|24|150
+Hotdog sandwich|1 piece|330|12|30|18|1|5|900
+Shawarma|1 wrap|450|22|40|22|3|5|900
+Burger steak with rice|1 plate|610|26|60|28|2|6|1000
+Okra, boiled|1 cup|36|3|7|0.2|3|2|8
+Kangkong, cooked|1 cup|20|3|3|0.2|2|1|60
+String beans, cooked|1 cup|45|3|9|0.3|4|3|6
+Cabbage, cooked|1 cup|35|2|8|0.1|3|4|12
+Carrots, cooked|1 cup|55|1|13|0.3|4|6|90
+Tomato|1 medium|22|1|5|0.2|1.5|3|6
+Cucumber|1 cup|16|1|4|0.2|0.5|2|2
+Potato, boiled|1 medium|160|4|37|0.2|4|2|10
+Pomelo|1 cup|70|1|18|0.1|1|13|1
+Jackfruit|1 cup|155|3|40|0.5|3|32|3
+Green mango|1 cup|60|1|15|0.4|2|13|2
+Strawberries|1 cup|50|1|12|0.5|3|7|2
+Chicken thigh, cooked|100 g|210|26|0|11|0|0|90
+Lean ground beef|100 g|215|26|0|12|0|0|75
+Pork loin|100 g|190|27|0|8|0|0|60
+Salmon|100 g|208|20|0|13|0|0|60
+Shrimp, boiled|100 g|99|24|0.2|0.3|0|0|111
+Cottage cheese|half cup|90|12|4|2.5|0|3|350
+Cheddar cheese|1 slice|110|7|0.5|9|0|0.2|180
+Lentils, cooked|1 cup|230|18|40|0.8|16|4|4
+Black beans, cooked|1 cup|225|15|41|1|15|0.6|1
+Chickpeas, cooked|1 cup|270|15|45|4|12|8|11
+Quinoa, cooked|1 cup|220|8|39|3.5|5|2|13
+Whole wheat bread|1 slice|80|4|14|1|2|1.5|150
+Pasta, cooked|1 cup|220|8|43|1.3|2.5|1|1
+Corn flakes|1 cup|100|2|24|0.2|1|3|200
+Granola|half cup|220|5|36|7|3|12|10
+""".lines().filter { it.isNotBlank() }.map { l -> val x = l.split("|"); F(x[0], x[1], x[2].toDouble(), x[3].toDouble(), x[4].toDouble(), x[5].toDouble(), x.getOrNull(6)?.toDouble() ?: -1.0, x.getOrNull(7)?.toDouble() ?: -1.0, x.getOrNull(8)?.toDouble() ?: -1.0) }
 val FOODS = BASE + MORE
 
-fun Food.js() = JSONObject().put("n", name).put("s", serving).put("k", kcal).put("p", p).put("c", c).put("f", f)
-fun JSONObject.food() = Food(getString("n"), getString("s"), getDouble("k"), getDouble("p"), getDouble("c"), getDouble("f"))
+val ALIAS = mapOf("kanin" to "rice", "manok" to "chicken", "baboy" to "pork", "baka" to "beef", "isda" to "fish", "itlog" to "egg",
+    "gulay" to "vegetable", "prutas" to "fruit", "gatas" to "milk", "tinapay" to "bread", "pansit" to "pancit", "kape" to "coffee")
+
+fun matchScore(name: String, q: String): Int {
+    val n = name.lowercase()
+    val words = q.lowercase().split(" ", ",").filter { it.isNotBlank() }
+    if (words.isEmpty()) return 1
+    var score = 0
+    for (w in words) {
+        val alt = ALIAS[w]
+        if (!(n.contains(w) || (alt != null && n.contains(alt)))) return 0
+        score += if (n.startsWith(w) || n.contains(" $w") || (alt != null && (n.startsWith(alt) || n.contains(" $alt")))) 2 else 1
+    }
+    return score
+}
+
+fun nv(v: Double, u: String) = if (v < 0) "–" else "${v.roundToInt()} $u"
+
+@Composable
+fun NutRow(label: String, v: Double, goal: Double, unit: String, limit: Boolean) {
+    val over = limit && v > goal
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(64.dp), fontSize = 13.sp)
+        LinearProgressIndicator(progress = { (v / goal).toFloat().coerceIn(0f, 1f) }, color = if (over) Color(0xFFFF8A65) else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)))
+        Text("${v.roundToInt()}/${goal.roundToInt()} $unit", Modifier.width(96.dp), textAlign = TextAlign.End, fontSize = 12.sp)
+    }
+}
+
+@Composable
+fun RemindersCard() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Reminders", style = MaterialTheme.typography.titleMedium)
+        Reminders.NAMES.forEachIndexed { i, n ->
+            key(tick) {
+                val on = Reminders.on(ctx, i); val h = Reminders.hour(ctx, i); val m = Reminders.min(ctx, i)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(n, Modifier.weight(1f))
+                    TextButton({ android.app.TimePickerDialog(ctx, { _, hh, mm -> Reminders.set(ctx, i, on, hh, mm); tick++ }, h, m, false).show() }) {
+                        Text("%d:%02d %s".format(if (h % 12 == 0) 12 else h % 12, m, if (h < 12) "AM" else "PM"))
+                    }
+                    Switch(on, { v ->
+                        if (v && Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        Reminders.set(ctx, i, v, h, m); tick++
+                    })
+                }
+            }
+        }
+        Text("Allow notifications for this app so reminders can show.", style = MaterialTheme.typography.bodySmall)
+    } }
+}
+
+fun Food.js() = JSONObject().put("n", name).put("s", serving).put("k", kcal).put("p", p).put("c", c).put("f", f).put("fi", fiber).put("su", sugar).put("so", sodium)
+fun JSONObject.food() = Food(getString("n"), getString("s"), getDouble("k"), getDouble("p"), getDouble("c"), getDouble("f"), optDouble("fi", -1.0), optDouble("su", -1.0), optDouble("so", -1.0))
 
 fun JSONObject.dmap(k: String, m: MutableMap<String, Double>) { optJSONObject(k)?.let { w -> w.keys().forEach { m[it] = w.getDouble(it) } } }
 
@@ -426,6 +570,14 @@ fun Dashboard(s: Store) {
                 }
             }
         } }
+        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Nutrients today", style = MaterialTheme.typography.titleMedium)
+            val tr = per.last()
+            NutRow("Fiber", tr.sumOf { it.fiber }, 25.0, "g", false)
+            NutRow("Sugar", tr.sumOf { it.sugar }, 50.0, "g", true)
+            NutRow("Sodium", tr.sumOf { it.sodium }, 2000.0, "mg", true)
+            Text("General guides only. Some foods do not have this data yet, so totals may be low.", style = MaterialTheme.typography.bodySmall)
+        } }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Card(Modifier.weight(1f)) { Column(Modifier.padding(14.dp)) {
                 Text("Streak", style = MaterialTheme.typography.titleMedium)
@@ -599,6 +751,8 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
     val done = remember { mutableStateListOf<String>() }
     var cn by remember { mutableStateOf("") }; var ck by remember { mutableStateOf("") }
     var cp by remember { mutableStateOf("") }; var cc by remember { mutableStateOf("") }; var cf by remember { mutableStateOf("") }
+    var cfi by remember { mutableStateOf("") }; var csu by remember { mutableStateOf("") }; var cso by remember { mutableStateOf("") }
+    var editFood by remember { mutableStateOf<Food?>(null) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf("") }
@@ -625,6 +779,7 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(f.name, style = MaterialTheme.typography.titleLarge)
                     Text("${f.serving}: ${f.kcal.roundToInt()} cal · P ${f.p.roundToInt()} g · C ${f.c.roundToInt()} g · F ${f.f.roundToInt()} g")
+                    Text("Fiber ${nv(f.fiber, "g")} · Sugar ${nv(f.sugar, "g")} · Sodium ${nv(f.sodium, "mg")}", style = MaterialTheme.typography.bodySmall)
                     Num(qty, "Servings (e.g. 1.5)", Modifier.fillMaxWidth()) { qty = it }
                     Button({ qty.toDoubleOrNull()?.takeIf { it > 0 }?.let { add(f, it) } }, Modifier.fillMaxWidth()) { Text("Add to ${MEALS[meal]}") }
                     TextButton({ if (f.name in s.favs) s.favs.remove(f.name) else s.favs.add(f.name); s.save() }) { Text(if (f.name in s.favs) "★ Favorite" else "☆ Add to favorites") }
@@ -632,7 +787,7 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
                 }
             } else if (mode == 1) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Create food", style = MaterialTheme.typography.titleLarge)
+                    Text(if (editFood != null) "Edit food" else "Create food", style = MaterialTheme.typography.titleLarge)
                     OutlinedTextField(cn, { cn = it }, label = { Text("Food name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Num(ck, "Calories (kcal)", Modifier.fillMaxWidth()) { ck = it }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -640,14 +795,25 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
                         Num(cc, "Carbs g", Modifier.weight(1f)) { cc = it }
                         Num(cf, "Fat g", Modifier.weight(1f)) { cf = it }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Num(cfi, "Fiber g", Modifier.weight(1f)) { cfi = it }
+                        Num(csu, "Sugar g", Modifier.weight(1f)) { csu = it }
+                        Num(cso, "Sodium mg", Modifier.weight(1f)) { cso = it }
+                    }
                     Button({
                         val k = ck.toDoubleOrNull()
                         if (cn.isNotBlank() && k != null) {
-                            val nf = F(cn.trim(), "1 serving", k, cp.toDoubleOrNull() ?: 0, cc.toDoubleOrNull() ?: 0, cf.toDoubleOrNull() ?: 0)
-                            s.custom.add(0, nf); add(nf, 1.0)
+                            val nf = F(cn.trim(), editFood?.serving ?: "1 serving", k, cp.toDoubleOrNull() ?: 0, cc.toDoubleOrNull() ?: 0, cf.toDoubleOrNull() ?: 0,
+                                cfi.toDoubleOrNull() ?: -1, csu.toDoubleOrNull() ?: -1, cso.toDoubleOrNull() ?: -1)
+                            val old = editFood
+                            if (old != null) {
+                                val i = s.custom.indexOf(old); if (i >= 0) s.custom[i] = nf
+                                if (old.name in s.favs && old.name != nf.name) { s.favs.remove(old.name); s.favs.add(nf.name) }
+                                s.save(); editFood = null; mode = 0
+                            } else { s.custom.add(0, nf); add(nf, 1.0) }
                         }
-                    }, Modifier.fillMaxWidth()) { Text("Save and add") }
-                    TextButton({ mode = 0 }) { Text("Back") }
+                    }, Modifier.fillMaxWidth()) { Text(if (editFood != null) "Save changes" else "Save and add") }
+                    TextButton({ editFood = null; mode = 0 }) { Text("Back") }
                 }
             } else if (mode == 2) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -675,16 +841,26 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
                     3 -> (s.custom + FOODS).filter { it.name in s.favs }
                     else -> (if (q.isBlank()) recent else emptyList()) + s.custom + FOODS
                 }
-                val shown = base.distinct().filter { it.name.contains(q, true) }.sortedByDescending { it.name in s.favs }.take(60)
+                val shown = base.distinct().map { it to matchScore(it.name, q) }.filter { it.second > 0 }
+                    .sortedWith(compareByDescending<Pair<Food, Int>> { it.second }.thenByDescending { it.first.name in s.favs }).map { it.first }.take(60)
                 LazyColumn(Modifier.weight(1f)) {
                     if (shown.isEmpty()) item { Text("Nothing here yet.", Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall) }
                     items(shown) { x ->
                         ListItem(headlineContent = { Text((if (x.name in s.favs) "★ " else "") + x.name) },
                             supportingContent = { Text("${x.kcal.roundToInt()} cal · ${x.serving}") },
-                            trailingContent = { if (x.name in done) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
+                            trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (x.name in done) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                if (x in s.custom) {
+                                    IconButton({
+                                        editFood = x; cn = x.name; ck = x.kcal.toString(); cp = x.p.toString(); cc = x.c.toString(); cf = x.f.toString()
+                                        cfi = if (x.fiber < 0) "" else x.fiber.toString(); csu = if (x.sugar < 0) "" else x.sugar.toString(); cso = if (x.sodium < 0) "" else x.sodium.toString(); mode = 1
+                                    }) { Icon(Icons.Default.Edit, "Edit") }
+                                    IconButton({ s.custom.remove(x); s.favs.remove(x.name); s.save() }) { Icon(Icons.Default.Delete, "Delete") }
+                                }
+                            } },
                             modifier = Modifier.clickable { pick = x; qty = "1" })
                     }
-                    item { Row { TextButton({ mode = 1 }) { Text("Create food") }; TextButton({ mode = 2; ck = "" }) { Text("Quick add calories") } } }
+                    item { Row { TextButton({ editFood = null; cn = ""; ck = ""; cp = ""; cc = ""; cf = ""; cfi = ""; csu = ""; cso = ""; mode = 1 }) { Text("Create food") }; TextButton({ mode = 2; ck = "" }) { Text("Quick add calories") } } }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1107,6 +1283,7 @@ fun Profile(s: Store) {
         item { Row(verticalAlignment = Alignment.CenterVertically) { Text("Show weight in lb", Modifier.weight(1f)); Switch(s.imperial, { s.imperial = it; s.save() }) } }
         item { Text("Theme", fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("System", "Light", "Dark").forEachIndexed { i, t -> FilterChip(s.theme == i, { s.theme = i; s.save() }, { Text(t) }) } } }
+        item { RemindersCard() }
         item { Text("Backup", fontWeight = FontWeight.Bold); Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ exp.launch("fitnessday1-backup.json") }, Modifier.weight(1f)) { Text("Export") }
             OutlinedButton({ imp.launch(arrayOf("*/*")) }, Modifier.weight(1f)) { Text("Restore") } }
