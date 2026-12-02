@@ -195,6 +195,7 @@ class Store(ctx: Context) {
     var imperial by mutableStateOf(false)
     var fastStart by mutableLongStateOf(0L)
     val notes = mutableStateMapOf<String, String>()
+    val answers = mutableStateMapOf<String, String>()
     var prof by mutableStateOf(Prof())
     val rows = mutableStateListOf<Row>()
     val ex = mutableStateListOf<Ex>()
@@ -209,9 +210,10 @@ class Store(ctx: Context) {
     fun load(str: String) {
         runCatching {
             val o = JSONObject(str)
-            rows.clear(); ex.clear(); custom.clear(); favs.clear(); water.clear(); weights.clear(); waists.clear(); notes.clear()
+            rows.clear(); ex.clear(); custom.clear(); favs.clear(); water.clear(); weights.clear(); waists.clear(); notes.clear(); answers.clear()
             goal = o.optInt("goal", 2000); setup = o.optBoolean("setup", false); theme = o.optInt("theme", 0); imperial = o.optBoolean("imp", false); fastStart = o.optLong("fast", 0L)
             o.optJSONObject("notes")?.let { w -> w.keys().forEach { notes[it] = w.getString(it) } }
+            o.optJSONObject("answers")?.let { w -> w.keys().forEach { answers[it] = w.getString(it) } }
             o.optJSONObject("prof")?.let { prof = Prof(it.getBoolean("male"), it.getString("age"), it.getString("ht"), it.getString("wt"), it.getInt("act"), it.getInt("aim"), it.optString("goalWt", "")) }
             o.optJSONArray("rows")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i)
                 rows.add(Row(r.getString("d"), r.getInt("m"), r.getJSONObject("x").food(), r.getDouble("q"))) } }
@@ -224,7 +226,7 @@ class Store(ctx: Context) {
         }
     }
 
-    fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial).put("fast", fastStart).put("notes", JSONObject(notes.toMap()))
+    fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial).put("fast", fastStart).put("notes", JSONObject(notes.toMap())).put("answers", JSONObject(answers.toMap()))
         .put("prof", JSONObject().put("male", prof.male).put("age", prof.age).put("ht", prof.ht).put("wt", prof.wt).put("act", prof.act).put("aim", prof.aim).put("goalWt", prof.goalWt))
         .put("rows", JSONArray(rows.map { JSONObject().put("d", it.date).put("m", it.meal).put("q", it.qty).put("x", it.food.js()) }))
         .put("ex", JSONArray(ex.map { JSONObject().put("d", it.date).put("n", it.name).put("m", it.min).put("k", it.kcal) }))
@@ -368,6 +370,8 @@ fun Dashboard(s: Store) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color(0xFF030305)).padding(16.dp, 10.dp)) {
             Image(painterResource(R.drawable.wordmark), "FitnessDay1", Modifier.height(22.dp), alignment = Alignment.CenterStart)
+            val nm = s.answers["name"] ?: ""
+            if (nm.isNotBlank()) { Spacer(Modifier.weight(1f)); Text("Hi, $nm 👋", color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically)) }
         }
         Card(Modifier.fillMaxWidth()) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
@@ -783,11 +787,11 @@ fun lookup(code: String): Food? = runCatching {
         n.optDouble("proteins_100g", 0.0), n.optDouble("carbohydrates_100g", 0.0), n.optDouble("fat_100g", 0.0))
 }.getOrNull()
 
-val ACTS = listOf(Triple("Sedentary", "Little or no exercise", 1.2), Triple("Lightly active", "Exercise 1–3 days a week", 1.375),
-    Triple("Moderately active", "Exercise 3–5 days a week", 1.55), Triple("Very active", "Hard exercise 6–7 days a week", 1.725),
-    Triple("Extra active", "Physical job or training twice a day", 1.9))
+val ACTS = listOf(Triple("Not very active", "Mostly sitting, like a desk job", 1.2), Triple("Lightly active", "On your feet a good part of the day, like a teacher or cashier", 1.375),
+    Triple("Active", "Some physical activity most of the day, like a waiter or delivery rider", 1.55), Triple("Very active", "Heavy physical work, like a builder or courier", 1.725))
 val AIMS = listOf(Triple("Lose weight steadily", "About 0.5 kg per week", -500), Triple("Lose weight slowly", "About 0.25 kg per week", -250),
-    Triple("Maintain weight", "Stay where you are", 0), Triple("Build muscle", "Small calorie surplus", 300))
+    Triple("Maintain weight", "Stay where you are", 0), Triple("Build muscle", "Small calorie surplus", 300),
+    Triple("Lose weight faster", "About 0.75 kg per week", -750), Triple("Lose weight very fast", "About 1 kg per week. Aggressive, check with a doctor first", -1000))
 
 fun bmr(p: Prof) = 10 * (p.wt.toDoubleOrNull() ?: 0.0) + 6.25 * (p.ht.toDoubleOrNull() ?: 0.0) - 5 * (p.age.toDoubleOrNull() ?: 0.0) + if (p.male) 5 else -161
 fun tdee(p: Prof) = bmr(p) * ACTS[p.act].third
@@ -865,7 +869,7 @@ fun Choice(title: String, sub: String, on: Boolean, click: () -> Unit) {
     val pr = MaterialTheme.colorScheme.primary
     Card(Modifier.fillMaxWidth().clickable { click() }, border = if (on) BorderStroke(2.dp, pr) else null) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); Text(sub, style = MaterialTheme.typography.bodySmall) }
+            Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall) }
             if (on) Icon(Icons.Default.Check, null, tint = pr)
         }
     }
@@ -897,69 +901,180 @@ fun Wheel(items: List<String>, start: Int, modifier: Modifier = Modifier, onPick
     }
 }
 
+val GOALS = listOf("Lose weight", "Maintain weight", "Gain weight", "Build muscle", "Improve my diet", "Plan meals", "Reduce stress", "Stay active")
+val BARRIERS = listOf("Not enough time", "Plans were hard to stick to", "Meals got boring", "Stress about food choices", "Holidays and social events", "Cravings",
+    "Slow progress", "Healthy food doesn't taste good", "Healthy food is expensive", "Cooking takes too long", "No real barriers")
+val HABITS_REC = listOf("Eat more protein", "Plan meals", "Cook at home", "Eat more fiber", "Move more", "Work out more")
+val HABITS_MORE = listOf("Track calories", "Track nutrients", "Eat mindfully", "Eat a balanced diet", "Eat whole foods", "Eat more vegetables", "Eat more fruit",
+    "Drink more water", "Sleep better", "Something else", "I'm not sure")
+val PLANNING = listOf("Never", "Rarely", "Sometimes", "Often", "Always")
+val WEEKLY = listOf(Triple("Lose 0.25 kg per week", "", 1), Triple("Lose 0.5 kg per week", "Recommended", 0), Triple("Lose 0.75 kg per week", "", 4),
+    Triple("Lose 1 kg per week", "Aggressive. Check with a doctor first", 5))
+
+fun <T> Set<T>.tog(x: T, max: Int = 99): Set<T> = if (x in this) this - x else if (size < max) this + x else this
+fun section(id: String) = when (id) { "name" -> "Welcome"; "goals", "talk", "barriers", "busy", "habits", "small" -> "Goals"; "plan", "kitchen", "activity" -> "Plan"; else -> "You" }
+
+@Composable
+fun Inter(emoji: String, title: String, body: String, extra: @Composable () -> Unit = {}) {
+    Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(HERO).padding(24.dp), verticalArrangement = Arrangement.Center) {
+        Text(emoji, fontSize = 56.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 36.sp)
+        Spacer(Modifier.height(12.dp))
+        Text(body, color = SOFT, fontSize = 16.sp)
+        extra()
+    }
+}
+
+@Composable
+fun Chips(items: List<String>, sel: Set<String>, toggle: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        items.forEach { FilterChip(it in sel, { toggle(it) }, { Text(it) }) }
+    }
+}
+
 @Composable
 fun Onboarding(s: Store) {
     var step by remember { mutableIntStateOf(0) }
     var p by remember { mutableStateOf(s.prof) }
+    var name by remember { mutableStateOf("") }
+    var goals by remember { mutableStateOf(setOf<String>()) }
+    var barriers by remember { mutableStateOf(setOf<String>()) }
+    var habits by remember { mutableStateOf(setOf<String>()) }
+    var planning by remember { mutableStateOf("") }
+    var weekly by remember { mutableIntStateOf(0) }
     var hFt by remember { mutableStateOf(false) }
     var wLb by remember { mutableStateOf(false) }
-    val ok = step != 0 || ((p.age.toIntOrNull() ?: 0) >= 18 && (p.ht.toDoubleOrNull() ?: 0.0) > 50 && (p.wt.toDoubleOrNull() ?: 0.0) > 20)
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        LinearProgressIndicator(progress = { (step + 1) / 4f }, modifier = Modifier.fillMaxWidth())
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            when (step) {
-                0 -> {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Image(painterResource(R.drawable.logo), "FitnessDay1 logo", Modifier.size(110.dp).clip(RoundedCornerShape(24.dp)))
+    val lose = "Lose weight" in goals
+    val steps = buildList {
+        add("name"); add("goals"); if (lose) add("talk"); add("barriers"); add("busy"); add("habits"); add("small"); add("plan"); add("kitchen")
+        add("activity"); add("about"); add("body"); if (lose) add("weekly"); add("result")
+    }
+    val id = steps[step.coerceIn(steps.indices)]
+    val hi = name.trim().ifBlank { "there" }
+    val aimNow = if (lose) weekly else if ("Gain weight" in goals || "Build muscle" in goals) 3 else 2
+    val ok = when (id) {
+        "name" -> name.isNotBlank()
+        "goals" -> goals.isNotEmpty()
+        "about" -> (p.age.toIntOrNull() ?: 0) >= 18
+        "body" -> (p.ht.toDoubleOrNull() ?: 0.0) > 50 && (p.wt.toDoubleOrNull() ?: 0.0) > 20
+        else -> true
+    }
+    fun finish() {
+        s.answers["name"] = name.trim(); s.answers["goals"] = goals.joinToString("|"); s.answers["barriers"] = barriers.joinToString("|")
+        s.answers["habits"] = habits.joinToString("|"); s.answers["planning"] = planning
+        s.imperial = wLb; commit(s, p.copy(aim = aimNow))
+    }
+    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(section(id), Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+        LinearProgressIndicator(progress = { (step + 1f) / steps.size }, modifier = Modifier.fillMaxWidth())
+        when (id) {
+            "talk" -> Box(Modifier.weight(1f)) {
+                Inter("📉", "Real talk, $hi: losing weight isn't always easy.", "There will be ups and downs. We will keep you going so you can reach your goal. You already did the hardest part: starting.") {
+                    Canvas(Modifier.fillMaxWidth().height(110.dp).padding(top = 16.dp)) {
+                        val n = 40
+                        val pts = (0 until n).map { i -> Offset(size.width * i / (n - 1), size.height * (0.15f + 0.6f * i / (n - 1f) + 0.12f * kotlin.math.sin(i * 0.7f))) }
+                        for (i in 0 until n - 1) drawLine(Color(0xFF8DBB0A), pts[i], pts[i + 1], strokeWidth = 6f, cap = StrokeCap.Round)
                     }
-                    Text("Welcome!", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    Text("Tell us about you. Scroll to pick your age, height, and weight. We use this to calculate your daily calories (TDEE).")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(p.male, { p = p.copy(male = true) }, { Text("Male") }); FilterChip(!p.male, { p = p.copy(male = false) }, { Text("Female") })
+                }
+            }
+            "busy" -> Box(Modifier.weight(1f)) { Inter("⏱️", "We get it, $hi.", "A busy life can get in the way of your goals. Millions of people have worked around that. A few more questions and we will build a plan that fits your day.") }
+            "small" -> Box(Modifier.weight(1f)) { Inter("🌱", "Small habits, big change.", "Every healthy habit counts. We will help you collect small wins on the way to your goal.") }
+            "kitchen" -> Box(Modifier.weight(1f)) { Inter("🍳", "Your kitchen, your rules.", "Log what you eat your way: search, scan, speak, or quick add. No strict rules, just clear numbers.") }
+            else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val h = MaterialTheme.typography.headlineSmall
+                when (id) {
+                    "name" -> {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Image(painterResource(R.drawable.logo), "FitnessDay1 logo", Modifier.size(100.dp).clip(RoundedCornerShape(22.dp))) }
+                        Text("First, what should we call you?", style = h, fontWeight = FontWeight.ExtraBold)
+                        Text("We would like to get to know you.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(name, { name = it }, label = { Text("Preferred first name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    "goals" -> {
+                        Text("Hey, $hi! 👋 Let's start with your goals.", style = h, fontWeight = FontWeight.ExtraBold)
+                        Text("Select up to three that matter most.", style = MaterialTheme.typography.bodySmall)
+                        GOALS.forEach { g -> Choice(g, "", g in goals) { goals = goals.tog(g, 3) } }
+                    }
+                    "barriers" -> {
+                        Text("What has gotten in the way of your goals before?", style = h, fontWeight = FontWeight.ExtraBold)
+                        Text("Select all that apply.", style = MaterialTheme.typography.bodySmall)
+                        BARRIERS.forEach { b -> Choice(b, "", b in barriers) { barriers = barriers.tog(b) } }
+                    }
+                    "habits" -> {
+                        Text("Which healthy habits matter most to you?", style = h, fontWeight = FontWeight.ExtraBold)
+                        Text("Recommended for you", style = MaterialTheme.typography.bodySmall)
+                        Chips(HABITS_REC, habits) { habits = habits.tog(it) }
+                        Text("More healthy habits", style = MaterialTheme.typography.bodySmall)
+                        Chips(HABITS_MORE, habits) { habits = habits.tog(it) }
+                    }
+                    "plan" -> {
+                        Text("How often do you plan your meals in advance?", style = h, fontWeight = FontWeight.ExtraBold)
+                        PLANNING.forEach { x -> Choice(x, "", planning == x) { planning = x } }
+                    }
+                    "activity" -> {
+                        Text("What is your baseline activity level?", style = h, fontWeight = FontWeight.ExtraBold)
+                        Text("Not including workouts. We count those separately when you log exercise.", style = MaterialTheme.typography.bodySmall)
+                        ACTS.forEachIndexed { i, a -> Choice(a.first, a.second, p.act == i) { p = p.copy(act = i) } }
+                    }
+                    "about" -> {
+                        Text("Tell us a little about yourself", style = h, fontWeight = FontWeight.ExtraBold)
+                        Text("We use your sex and age to calculate your daily calories (TDEE).", style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(p.male, { p = p.copy(male = true) }, { Text("Male") }); FilterChip(!p.male, { p = p.copy(male = false) }, { Text("Female") })
+                        }
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Age (18+)", style = MaterialTheme.typography.bodySmall)
-                            Wheel((18..80).map { "$it" }, (p.age.toIntOrNull() ?: 25) - 18) { p = p.copy(age = (18 + it).toString()) }
-                        }
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Height", style = MaterialTheme.typography.bodySmall)
-                            val cm = p.ht.toIntOrNull() ?: 165
-                            key(hFt) {
-                                if (hFt) Wheel(FT.map { "${it.first}'${it.second}\"" }, FT.indices.minByOrNull { abs(ftCm(FT[it]) - cm) } ?: 0) { p = p.copy(ht = ftCm(FT[it]).toString()) }
-                                else Wheel((120..220).map { "$it cm" }, cm.coerceIn(120, 220) - 120) { p = p.copy(ht = (120 + it).toString()) }
-                            }
-                            TextButton({ hFt = !hFt }) { Text(if (hFt) "Use cm" else "Use ft", fontSize = 12.sp) }
-                        }
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Weight", style = MaterialTheme.typography.bodySmall)
-                            val kg = p.wt.toDoubleOrNull() ?: 70.0
-                            key(wLb) {
-                                if (wLb) Wheel((66..440).map { "$it lb" }, (kg * 2.20462).roundToInt().coerceIn(66, 440) - 66) { p = p.copy(wt = (((66 + it) / 2.20462 * 10).roundToInt() / 10.0).toString()) }
-                                else Wheel((30..200).map { "$it kg" }, kg.roundToInt().coerceIn(30, 200) - 30) { p = p.copy(wt = (30 + it).toString()) }
-                            }
-                            TextButton({ wLb = !wLb }) { Text(if (wLb) "Use kg" else "Use lb", fontSize = 12.sp) }
+                            Wheel((18..80).map { "$it" }, (p.age.toIntOrNull() ?: 25) - 18, Modifier.width(150.dp)) { p = p.copy(age = (18 + it).toString()) }
                         }
                     }
-                }
-                1 -> {
-                    Text("How active are you?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    ACTS.forEachIndexed { i, a -> Choice(a.first, a.second, p.act == i) { p = p.copy(act = i) } }
-                }
-                2 -> {
-                    Text("What is your goal?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    AIMS.forEachIndexed { i, a -> Choice(a.first, a.second, p.aim == i) { p = p.copy(aim = i) } }
-                }
-                else -> {
-                    Text("Your plan", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                    TdeeCard(p)
-                    Text("Estimates only, not medical advice. Talk to a doctor before big diet changes.", style = MaterialTheme.typography.bodySmall)
+                    "body" -> {
+                        Text("Just a few more questions", style = h, fontWeight = FontWeight.ExtraBold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Height", style = MaterialTheme.typography.bodySmall)
+                                val cm = p.ht.toIntOrNull() ?: 165
+                                key(hFt) {
+                                    if (hFt) Wheel(FT.map { "${it.first}'${it.second}\"" }, FT.indices.minByOrNull { abs(ftCm(FT[it]) - cm) } ?: 0) { p = p.copy(ht = ftCm(FT[it]).toString()) }
+                                    else Wheel((120..220).map { "$it cm" }, cm.coerceIn(120, 220) - 120) { p = p.copy(ht = (120 + it).toString()) }
+                                }
+                                TextButton({ hFt = !hFt }) { Text(if (hFt) "Use cm" else "Use ft", fontSize = 12.sp) }
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Weight", style = MaterialTheme.typography.bodySmall)
+                                val kg = p.wt.toDoubleOrNull() ?: 70.0
+                                key(wLb) {
+                                    if (wLb) Wheel((66..440).map { "$it lb" }, (kg * 2.20462).roundToInt().coerceIn(66, 440) - 66) { p = p.copy(wt = (((66 + it) / 2.20462 * 10).roundToInt() / 10.0).toString()) }
+                                    else Wheel((30..200).map { "$it kg" }, kg.roundToInt().coerceIn(30, 200) - 30) { p = p.copy(wt = (30 + it).toString()) }
+                                }
+                                TextButton({ wLb = !wLb }) { Text(if (wLb) "Use kg" else "Use lb", fontSize = 12.sp) }
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Goal weight", style = MaterialTheme.typography.bodySmall)
+                                val gk = p.goalWt.toDoubleOrNull() ?: ((p.wt.toDoubleOrNull() ?: 70.0) - if (lose) 5 else 0)
+                                key(wLb) {
+                                    if (wLb) Wheel((66..440).map { "$it lb" }, (gk * 2.20462).roundToInt().coerceIn(66, 440) - 66) { p = p.copy(goalWt = (((66 + it) / 2.20462 * 10).roundToInt() / 10.0).toString()) }
+                                    else Wheel((30..200).map { "$it kg" }, gk.roundToInt().coerceIn(30, 200) - 30) { p = p.copy(goalWt = (30 + it).toString()) }
+                                }
+                            }
+                        }
+                        Text("Your goal weight does not change your daily calories, and you can change it later. Goal weight uses the same unit as weight.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    "weekly" -> {
+                        Text("What is your weekly goal?", style = h, fontWeight = FontWeight.ExtraBold)
+                        Text("Pick one.", style = MaterialTheme.typography.bodySmall)
+                        WEEKLY.forEach { w -> Choice(w.first, w.second, weekly == w.third) { weekly = w.third } }
+                    }
+                    else -> {
+                        Text("Your plan, $hi", style = h, fontWeight = FontWeight.ExtraBold)
+                        TdeeCard(p.copy(aim = aimNow))
+                        Text("Estimates only, not medical advice. Talk to a doctor before big diet changes.", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (step > 0) OutlinedButton({ step-- }, Modifier.weight(1f)) { Text("Back") }
-            Button({ if (step < 3) step++ else { s.imperial = wLb; commit(s, p) } }, Modifier.weight(2f), enabled = ok) { Text(if (step < 3) "Continue" else "Start tracking") }
+            Button({ if (step < steps.lastIndex) step++ else finish() }, Modifier.weight(2f), enabled = ok) { Text(if (step < steps.lastIndex) "Next" else "Start tracking") }
         }
     }
 }
