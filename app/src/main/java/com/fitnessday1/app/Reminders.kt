@@ -55,3 +55,20 @@ class ReminderReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) { Reminders.rescheduleAll(c) }
 }
+
+fun warnIfOver(c: Context, s: Store) {
+    val sp = c.getSharedPreferences("reminders", 0)
+    if (!sp.getBoolean("warn", true)) return
+    val today = java.time.LocalDate.now().toString()
+    val eaten = s.rows.filter { it.date == today }.sumOf { it.k }
+    val burned = s.ex.filter { it.date == today }.sumOf { it.kcal }
+    val over = (eaten - (s.goal + burned)).toInt()
+    if (over <= 0 || sp.getString("warnDate", "") == today) return
+    sp.edit().putString("warnDate", today).apply()
+    val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    nm.createNotificationChannel(NotificationChannel("limit", "Calorie limit alerts", NotificationManager.IMPORTANCE_HIGH))
+    val open = PendingIntent.getActivity(c, 200, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    nm.notify(50, Notification.Builder(c, "limit").setSmallIcon(android.R.drawable.ic_dialog_alert)
+        .setContentTitle("⚠️ Calorie limit passed").setContentText("You are $over kcal over your goal today.")
+        .setContentIntent(open).setAutoCancel(true).build())
+}

@@ -10,8 +10,8 @@ android {
         applicationId = "com.fitnessday1.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 9
+        versionName = "1.8"
     }
     signingConfigs {
         create("release") {

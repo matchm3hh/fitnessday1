@@ -60,7 +60,7 @@ data class Food(val name: String, val serving: String, val kcal: Double, val p: 
                 val fiber: Double = -1.0, val sugar: Double = -1.0, val sodium: Double = -1.0)
 data class Ex(val date: String, val name: String, val min: Int, val kcal: Int)
 data class Prof(val male: Boolean = true, val age: String = "", val ht: String = "", val wt: String = "", val act: Int = 1, val aim: Int = 2, val goalWt: String = "")
-data class Row(val date: String, val meal: Int, val food: Food, val qty: Double) {
+data class Row(val date: String, val meal: Int, val food: Food, val qty: Double, val ts: Long = 0L) {
     val k get() = food.kcal * qty
     val p get() = food.p * qty
     val c get() = food.c * qty
@@ -287,6 +287,46 @@ fun matchScore(name: String, q: String): Int {
     return score
 }
 
+fun fmtTime(ts: Long): String = java.time.Instant.ofEpochMilli(ts).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+fun autoMeal() = when (LocalTime.now().hour) { in 0..10 -> 0; in 11..14 -> 1; in 15..16 -> 3; in 17..21 -> 2; else -> 3 }
+
+const val APP_VERSION = "1.8"
+
+val PRIVACY_TEXT = """Your data stays on your phone. FitnessDay1 has no account and does not send your profile, food logs, weight, notes, or exercise to us or to any server we run.
+
+What is stored on your device: your age, sex, height, weight, goals, activity level, food and exercise logs, notes, reminder settings, and your answers during setup. You can delete everything by clearing the app's storage or uninstalling the app.
+
+Barcode scanning: scanning is done by Google Play services on your phone. When you scan a barcode, the barcode number is sent to Open Food Facts (world.openfoodfacts.org) to look up the product. Their servers may log your IP address. We do not send anything else.
+
+Voice search: if you use the microphone button, your phone's speech recognition service handles the audio under its own privacy policy.
+
+Backups: Export saves a file to a place you choose. Restore reads a file you choose.
+
+Notifications: reminders and calorie alerts are created on your phone. They do not use a server.
+
+Ads and tracking: this version has no ads, analytics, or tracking. If that changes, this policy will be updated first.
+
+Age: the app is for people 18 and older.
+
+Contact: zebulljar@gmail.com"""
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AboutSheet(close: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxHeight(0.92f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("About FitnessDay1", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+            Text("Version $APP_VERSION", style = MaterialTheme.typography.bodySmall)
+            Text("Health disclaimer", style = MaterialTheme.typography.titleMedium)
+            Text("FitnessDay1 gives estimates for general information only. It is not medical advice and does not diagnose or treat any condition. Calorie and nutrient values are approximate. Talk to a doctor or registered dietitian before changing your diet or exercise, especially if you are pregnant, have a medical condition, or have a history of disordered eating. Stop and get help if you feel unwell.")
+            Text("Privacy policy", style = MaterialTheme.typography.titleMedium)
+            Text(PRIVACY_TEXT)
+            Text("Data sources", style = MaterialTheme.typography.titleMedium)
+            Text("Barcode product data comes from Open Food Facts (openfoodfacts.org), available under the Open Database License (ODbL). Other food values are estimates.")
+        }
+    }
+}
+
 fun nv(v: Double, u: String) = if (v < 0) "–" else "${v.roundToInt()} $u"
 
 @Composable
@@ -321,6 +361,11 @@ fun RemindersCard() {
                     })
                 }
             }
+        }
+        var warnOn by remember { mutableStateOf(ctx.getSharedPreferences("reminders", 0).getBoolean("warn", true)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Alert me when I pass my calorie limit", Modifier.weight(1f))
+            Switch(warnOn, { warnOn = it; ctx.getSharedPreferences("reminders", 0).edit().putBoolean("warn", it).apply() })
         }
         Text("Allow notifications for this app so reminders can show.", style = MaterialTheme.typography.bodySmall)
     } }
@@ -360,7 +405,7 @@ class Store(ctx: Context) {
             o.optJSONObject("answers")?.let { w -> w.keys().forEach { answers[it] = w.getString(it) } }
             o.optJSONObject("prof")?.let { prof = Prof(it.getBoolean("male"), it.getString("age"), it.getString("ht"), it.getString("wt"), it.getInt("act"), it.getInt("aim"), it.optString("goalWt", "")) }
             o.optJSONArray("rows")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i)
-                rows.add(Row(r.getString("d"), r.getInt("m"), r.getJSONObject("x").food(), r.getDouble("q"))) } }
+                rows.add(Row(r.getString("d"), r.getInt("m"), r.getJSONObject("x").food(), r.getDouble("q"), r.optLong("t", 0L))) } }
             o.optJSONArray("ex")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i)
                 ex.add(Ex(r.getString("d"), r.getString("n"), r.getInt("m"), r.getInt("k"))) } }
             o.optJSONArray("custom")?.let { a -> for (i in 0 until a.length()) custom.add(a.getJSONObject(i).food()) }
@@ -372,7 +417,7 @@ class Store(ctx: Context) {
 
     fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial).put("fast", fastStart).put("notes", JSONObject(notes.toMap())).put("answers", JSONObject(answers.toMap()))
         .put("prof", JSONObject().put("male", prof.male).put("age", prof.age).put("ht", prof.ht).put("wt", prof.wt).put("act", prof.act).put("aim", prof.aim).put("goalWt", prof.goalWt))
-        .put("rows", JSONArray(rows.map { JSONObject().put("d", it.date).put("m", it.meal).put("q", it.qty).put("x", it.food.js()) }))
+        .put("rows", JSONArray(rows.map { JSONObject().put("d", it.date).put("m", it.meal).put("q", it.qty).put("t", it.ts).put("x", it.food.js()) }))
         .put("ex", JSONArray(ex.map { JSONObject().put("d", it.date).put("n", it.name).put("m", it.min).put("k", it.kcal) }))
         .put("custom", JSONArray(custom.map { it.js() })).put("favs", JSONArray(favs.toList()))
         .put("water", JSONObject(water.toMap())).put("weights", JSONObject(weights.toMap())).put("waists", JSONObject(waists.toMap())).toString()
@@ -423,6 +468,9 @@ fun App(s: Store) {
     var dlg by remember { mutableIntStateOf(0) }
     var txt by remember { mutableStateOf("") }
     var goalType by remember { mutableIntStateOf(0) }
+    var quick by remember { mutableStateOf(false) }
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(s.setup) { if (s.setup && Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS) }
     if (!s.setup) { Box(Modifier.statusBarsPadding().navigationBarsPadding()) { Onboarding(s) }; return }
     val items = listOf(0 to ("Dashboard" to Icons.Default.Home), 1 to ("Log" to Icons.Default.Edit), -1 to ("" to Icons.Default.Add),
         2 to ("Goals" to Icons.Default.Star), 3 to ("Me" to Icons.Default.Person))
@@ -442,6 +490,7 @@ fun App(s: Store) {
     }
     if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button({ menu = false; quick = true; addMeal = autoMeal() }, Modifier.fillMaxWidth()) { Text("⚡ Quick add calories") }
             Text("Health", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tile("⚖️", "Weight", Color(0xFF3B82F6)) { menu = false; txt = ""; dlg = 1 }
@@ -460,7 +509,7 @@ fun App(s: Store) {
             }
         }
     }
-    if (addMeal >= 0) AddSheet(s, addMeal, day.toString()) { addMeal = -1 }
+    if (addMeal >= 0) AddSheet(s, addMeal, day.toString(), if (quick) 2 else 0) { addMeal = -1; quick = false }
     if (exSheet) ExerciseSheet(s, day.toString()) { exSheet = false }
     if (dlg > 0) AlertDialog(onDismissRequest = { dlg = 0 },
         title = { Text(when (dlg) { 1 -> "Log weight"; 2 -> "Note"; else -> "New goal" }) },
@@ -483,7 +532,11 @@ fun App(s: Store) {
 
 @Composable
 fun CalBar(s: Store, k: Double, burned: Int, left: Int) {
-    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(Modifier.fillMaxWidth(), border = if (left < 0) BorderStroke(2.dp, Color(0xFFFF5252)) else null) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (left < 0) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Warning, "Over limit", tint = Color(0xFFFF5252), modifier = Modifier.size(28.dp))
+            Text("  Over your limit by ${abs(left)} kcal", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+        }
         Row(verticalAlignment = Alignment.Bottom) {
             Text("${abs(left)}", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
             Text(if (left < 0) " kcal over" else " kcal left", Modifier.padding(bottom = 6.dp).weight(1f))
@@ -517,7 +570,7 @@ fun Dashboard(s: Store) {
             val nm = s.answers["name"] ?: ""
             if (nm.isNotBlank()) { Spacer(Modifier.weight(1f)); Text("Hi, $nm 👋", color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically)) }
         }
-        Card(Modifier.fillMaxWidth()) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Card(Modifier.fillMaxWidth(), border = if (left < 0) BorderStroke(2.dp, Color(0xFFFF5252)) else null) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {
                     val st = Stroke(20f, cap = StrokeCap.Round); val tl = Offset(10f, 10f); val sz = Size(size.width - 20f, size.height - 20f)
@@ -534,6 +587,10 @@ fun Dashboard(s: Store) {
                 Text("Calories today", style = MaterialTheme.typography.titleMedium)
                 Text("Goal ${s.goal}"); Text("Food ${eaten.roundToInt()}"); Text("Exercise +$burned")
                 Text("7-day avg $avg kcal", style = MaterialTheme.typography.bodySmall)
+                if (left < 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, "Over limit", tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp))
+                    Text(" Over by ${abs(left)} kcal", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+                }
             }
         } }
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -619,6 +676,8 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
     var editQty by remember { mutableStateOf("") }
     var saveMeal by remember { mutableIntStateOf(-1) }
     var mealName by remember { mutableStateOf("") }
+    var quick by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
     val key = day.toString()
     val today = s.rows.filter { it.date == key }
     val yRows = s.rows.filter { it.date == day.minusDays(1).toString() }
@@ -639,8 +698,9 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
             }
         }
         item { CalBar(s, k, burned, left) }
+        item { Button({ quick = true; addMeal = autoMeal() }, Modifier.fillMaxWidth()) { Text("⚡ Quick add calories") } }
         if (today.isEmpty() && yRows.isNotEmpty()) item {
-            OutlinedButton({ yRows.forEach { s.rows.add(it.copy(date = key)) }; s.save() }, Modifier.fillMaxWidth()) { Text("Copy yesterday's meals") }
+            OutlinedButton({ yRows.forEach { s.rows.add(it.copy(date = key, ts = System.currentTimeMillis())) }; s.save(); warnIfOver(ctx, s) }, Modifier.fillMaxWidth()) { Text("Copy yesterday's meals") }
         }
         items(4) { i ->
             val es = today.filter { it.meal == i }
@@ -651,7 +711,11 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).clickable { edit = r; editQty = r.qty.toString() }) {
                                 Text(r.food.name)
-                                Text("${"%.1f".format(r.qty)} × ${r.food.serving} · ${r.k.roundToInt()} kcal", style = MaterialTheme.typography.bodySmall)
+                                Text("${"%.1f".format(r.qty)} × ${r.food.serving}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("${r.k.roundToInt()} kcal", fontWeight = FontWeight.Bold)
+                                if (r.ts > 0) Text(fmtTime(r.ts), style = MaterialTheme.typography.bodySmall)
                             }
                             IconButton({ s.rows.remove(r); s.save() }) { Icon(Icons.Default.Delete, "Delete") }
                         }
@@ -706,12 +770,12 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
         item { Spacer(Modifier.height(80.dp)) }
     }
     }
-    if (addMeal >= 0) AddSheet(s, addMeal, key) { addMeal = -1 }
+    if (addMeal >= 0) AddSheet(s, addMeal, key, if (quick) 2 else 0) { addMeal = -1; quick = false }
     if (exSheet) ExerciseSheet(s, key) { exSheet = false }
     edit?.let { r -> AlertDialog(onDismissRequest = { edit = null }, title = { Text(r.food.name) },
         text = { Num(editQty, "Servings (${r.food.serving})", Modifier.fillMaxWidth()) { editQty = it } },
         confirmButton = { TextButton({ editQty.toDoubleOrNull()?.takeIf { it > 0 }?.let { q ->
-            val i = s.rows.indexOf(r); if (i >= 0) { s.rows[i] = r.copy(qty = q); s.save() }; edit = null } }) { Text("Save") } },
+            val i = s.rows.indexOf(r); if (i >= 0) { s.rows[i] = r.copy(qty = q); s.save(); warnIfOver(ctx, s) }; edit = null } }) { Text("Save") } },
         dismissButton = { TextButton({ edit = null }) { Text("Cancel") } }) }
     if (saveMeal >= 0) AlertDialog(onDismissRequest = { saveMeal = -1 }, title = { Text("Save as my meal") },
         text = { OutlinedTextField(mealName, { mealName = it }, singleLine = true, label = { Text("Meal name") }) },
@@ -740,13 +804,13 @@ fun Num(v: String, label: String, m: Modifier = Modifier, on: (String) -> Unit) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
+fun AddSheet(s: Store, meal0: Int, date: String, startMode: Int = 0, close: () -> Unit) {
     var meal by remember { mutableIntStateOf(meal0) }
     var q by remember { mutableStateOf("") }
     var tab by remember { mutableIntStateOf(0) }
     var pick by remember { mutableStateOf<Food?>(null) }
     var qty by remember { mutableStateOf("1") }
-    var mode by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableIntStateOf(startMode) }
     var added by remember { mutableIntStateOf(0) }
     val done = remember { mutableStateListOf<String>() }
     var cn by remember { mutableStateOf("") }; var ck by remember { mutableStateOf("") }
@@ -756,7 +820,7 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf("") }
-    fun add(f: Food, n: Double) { s.rows.add(Row(date, meal, f, n)); s.save(); added++; done.add(f.name); pick = null; mode = 0 }
+    fun add(f: Food, n: Double) { s.rows.add(Row(date, meal, f, n, System.currentTimeMillis())); s.save(); warnIfOver(ctx, s); added++; done.add(f.name); pick = null; mode = 0 }
     fun scan() {
         msg = ""
         GmsBarcodeScanning.getClient(ctx).startScan().addOnSuccessListener { b ->
@@ -818,8 +882,11 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
             } else if (mode == 2) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Quick add calories", style = MaterialTheme.typography.titleLarge)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MEALS.forEachIndexed { i, m -> FilterChip(meal == i, { meal = i }, { Text(m, maxLines = 1) }) }
+                    }
                     Num(ck, "Calories (kcal)", Modifier.fillMaxWidth()) { ck = it }
-                    Button({ ck.toDoubleOrNull()?.let { add(F("Quick add", "calories", it, 0, 0, 0), 1.0) } }, Modifier.fillMaxWidth()) { Text("Add") }
+                    Button({ ck.toDoubleOrNull()?.let { add(F("Quick add", "calories", it, 0, 0, 0), 1.0); if (startMode == 2) close() } }, Modifier.fillMaxWidth()) { Text("Add") }
                     TextButton({ mode = 0 }) { Text("Back") }
                 }
             } else {
@@ -829,6 +896,7 @@ fun AddSheet(s: Store, meal0: Int, date: String, close: () -> Unit) {
                 Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton({ msg = ""; runCatching { speak.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }.onFailure { msg = "Voice input unavailable on this device." } }, Modifier.weight(1f)) { Text("🎤 Speak") }
                     OutlinedButton({ scan() }, Modifier.weight(1f)) { Text("📷 Scan") }
+                    OutlinedButton({ mode = 2; ck = "" }, Modifier.weight(1f)) { Text("⚡ Quick") }
                 }
                 OutlinedTextField(q, { q = it }, placeholder = { Text("Search foods") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1260,6 +1328,7 @@ fun Onboarding(s: Store) {
 fun Profile(s: Store) {
     var p by remember { mutableStateOf(s.prof) }
     var manual by remember { mutableStateOf("") }
+    var about by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val exp = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let { ctx.contentResolver.openOutputStream(it)?.use { o -> o.write(s.json().toByteArray()) } } }
@@ -1288,6 +1357,8 @@ fun Profile(s: Store) {
             OutlinedButton({ exp.launch("fitnessday1-backup.json") }, Modifier.weight(1f)) { Text("Export") }
             OutlinedButton({ imp.launch(arrayOf("*/*")) }, Modifier.weight(1f)) { Text("Restore") } }
             Text("Export saves all your data to a file you can keep. Restore replaces your current data.", style = MaterialTheme.typography.bodySmall) }
-        item { Text("Estimates only, not medical advice. Your data stays on this device. Barcode product data comes from Open Food Facts (openfoodfacts.org), available under the Open Database License.", style = MaterialTheme.typography.bodySmall) }
+        item { OutlinedButton({ about = true }, Modifier.fillMaxWidth()) { Text("About, privacy and disclaimer") } }
+        item { Text("Estimates only, not medical advice. Your data stays on this device.", style = MaterialTheme.typography.bodySmall) }
+        item { if (about) AboutSheet { about = false } }
     }
 }
