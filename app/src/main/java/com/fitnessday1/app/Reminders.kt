@@ -60,6 +60,7 @@ fun warnIfOver(c: Context, s: Store) {
     val sp = c.getSharedPreferences("reminders", 0)
     if (!sp.getBoolean("warn", true)) return
     val today = java.time.LocalDate.now().toString()
+    if (today in s.specials) return
     val eaten = s.rows.filter { it.date == today }.sumOf { it.k }
     val burned = s.ex.filter { it.date == today }.sumOf { it.kcal }
     val over = (eaten - (s.goal + burned)).toInt()

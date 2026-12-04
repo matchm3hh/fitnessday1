@@ -38,6 +38,9 @@ FitnessDay1 is different:
 - **200+ foods** with calories, protein, carbs, and fat, and fiber, sugar, and sodium for many of them
 - **Custom foods** you can create, edit, and delete, plus **favorites**, **recent foods**, and **My meals**
 - **Copy yesterday's meals** in one tap
+- **What to eat?** suggestions that fit your remaining calories and protein
+- **Special day mode** for fiestas and birthdays, which pauses over-limit alerts for that day
+- **Share my day**: a clean progress card you can send to friends, with the details you choose
 - **Water tracker**, **exercise log**, daily **notes**, and **intermittent fasting** timer
 
 ### Goals and progress

@@ -33,6 +33,14 @@ import java.time.format.TextStyle
 import java.util.Locale
 import android.Manifest
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import androidx.compose.ui.graphics.asImageBitmap
 import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -290,7 +298,7 @@ fun matchScore(name: String, q: String): Int {
 fun fmtTime(ts: Long): String = java.time.Instant.ofEpochMilli(ts).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
 fun autoMeal() = when (LocalTime.now().hour) { in 0..10 -> 0; in 11..14 -> 1; in 15..16 -> 3; in 17..21 -> 2; else -> 3 }
 
-const val APP_VERSION = "1.8"
+const val APP_VERSION = "1.9"
 
 val PRIVACY_TEXT = """Your data stays on your phone. FitnessDay1 has no account and does not send your profile, food logs, weight, notes, or exercise to us or to any server we run.
 
@@ -385,6 +393,7 @@ class Store(ctx: Context) {
     var fastStart by mutableLongStateOf(0L)
     val notes = mutableStateMapOf<String, String>()
     val answers = mutableStateMapOf<String, String>()
+    val specials = mutableStateListOf<String>()
     var prof by mutableStateOf(Prof())
     val rows = mutableStateListOf<Row>()
     val ex = mutableStateListOf<Ex>()
@@ -399,10 +408,11 @@ class Store(ctx: Context) {
     fun load(str: String) {
         runCatching {
             val o = JSONObject(str)
-            rows.clear(); ex.clear(); custom.clear(); favs.clear(); water.clear(); weights.clear(); waists.clear(); notes.clear(); answers.clear()
+            rows.clear(); ex.clear(); custom.clear(); favs.clear(); water.clear(); weights.clear(); waists.clear(); notes.clear(); answers.clear(); specials.clear()
             goal = o.optInt("goal", 2000); setup = o.optBoolean("setup", false); theme = o.optInt("theme", 0); imperial = o.optBoolean("imp", false); fastStart = o.optLong("fast", 0L)
             o.optJSONObject("notes")?.let { w -> w.keys().forEach { notes[it] = w.getString(it) } }
             o.optJSONObject("answers")?.let { w -> w.keys().forEach { answers[it] = w.getString(it) } }
+            o.optJSONArray("sp")?.let { a -> for (i in 0 until a.length()) specials.add(a.getString(i)) }
             o.optJSONObject("prof")?.let { prof = Prof(it.getBoolean("male"), it.getString("age"), it.getString("ht"), it.getString("wt"), it.getInt("act"), it.getInt("aim"), it.optString("goalWt", "")) }
             o.optJSONArray("rows")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONObject(i)
                 rows.add(Row(r.getString("d"), r.getInt("m"), r.getJSONObject("x").food(), r.getDouble("q"), r.optLong("t", 0L))) } }
@@ -415,7 +425,7 @@ class Store(ctx: Context) {
         }
     }
 
-    fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial).put("fast", fastStart).put("notes", JSONObject(notes.toMap())).put("answers", JSONObject(answers.toMap()))
+    fun json(): String = JSONObject().put("goal", goal).put("setup", setup).put("theme", theme).put("imp", imperial).put("fast", fastStart).put("notes", JSONObject(notes.toMap())).put("answers", JSONObject(answers.toMap())).put("sp", JSONArray(specials.toList()))
         .put("prof", JSONObject().put("male", prof.male).put("age", prof.age).put("ht", prof.ht).put("wt", prof.wt).put("act", prof.act).put("aim", prof.aim).put("goalWt", prof.goalWt))
         .put("rows", JSONArray(rows.map { JSONObject().put("d", it.date).put("m", it.meal).put("q", it.qty).put("t", it.ts).put("x", it.food.js()) }))
         .put("ex", JSONArray(ex.map { JSONObject().put("d", it.date).put("n", it.name).put("m", it.min).put("k", it.kcal) }))
@@ -469,6 +479,8 @@ fun App(s: Store) {
     var txt by remember { mutableStateOf("") }
     var goalType by remember { mutableIntStateOf(0) }
     var quick by remember { mutableStateOf(false) }
+    var sug by remember { mutableStateOf(false) }
+    var share by remember { mutableStateOf(false) }
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(s.setup) { if (s.setup && Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS) }
     if (!s.setup) { Box(Modifier.statusBarsPadding().navigationBarsPadding()) { Onboarding(s) }; return }
@@ -489,8 +501,12 @@ fun App(s: Store) {
         Box(Modifier.padding(p).statusBarsPadding()) { when (tab) { 0 -> Dashboard(s); 1 -> Diary(s, day) { day = it }; 2 -> Progress(s); else -> Profile(s) } }
     }
     if (menu) ModalBottomSheet(onDismissRequest = { menu = false }) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Button({ menu = false; quick = true; addMeal = autoMeal() }, Modifier.fillMaxWidth()) { Text("⚡ Quick add calories") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ menu = false; sug = true }, Modifier.weight(1f)) { Text("🤔 What to eat?", maxLines = 1) }
+                OutlinedButton({ menu = false; share = true }, Modifier.weight(1f)) { Text("📤 Share my day", maxLines = 1) }
+            }
             Text("Health", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tile("⚖️", "Weight", Color(0xFF3B82F6)) { menu = false; txt = ""; dlg = 1 }
@@ -511,6 +527,8 @@ fun App(s: Store) {
     }
     if (addMeal >= 0) AddSheet(s, addMeal, day.toString(), if (quick) 2 else 0) { addMeal = -1; quick = false }
     if (exSheet) ExerciseSheet(s, day.toString()) { exSheet = false }
+    if (sug) SuggestSheet(s, day.toString()) { sug = false }
+    if (share) ShareSheet(s, day.toString()) { share = false }
     if (dlg > 0) AlertDialog(onDismissRequest = { dlg = 0 },
         title = { Text(when (dlg) { 1 -> "Log weight"; 2 -> "Note"; else -> "New goal" }) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -531,22 +549,188 @@ fun App(s: Store) {
 }
 
 @Composable
-fun CalBar(s: Store, k: Double, burned: Int, left: Int) {
-    Card(Modifier.fillMaxWidth(), border = if (left < 0) BorderStroke(2.dp, Color(0xFFFF5252)) else null) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (left < 0) Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Warning, "Over limit", tint = Color(0xFFFF5252), modifier = Modifier.size(28.dp))
-            Text("  Over your limit by ${abs(left)} kcal", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+fun CalBar(s: Store, key: String, k: Double, burned: Int, left: Int) {
+    val special = key in s.specials
+    val over = left < 0 && !special
+    Card(Modifier.fillMaxWidth(), border = if (over) BorderStroke(2.dp, Color(0xFFFF5252)) else if (special) BorderStroke(2.dp, Color(0xFFFFC857)) else null) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (over) Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, "Over limit", tint = Color(0xFFFF5252), modifier = Modifier.size(28.dp))
+                Text("  Over your limit by ${abs(left)} kcal", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+            }
+            if (special) Text("🎉 Special day. Enjoy it! Tomorrow is a fresh start.", fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("${abs(left)}", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+                Text(if (left < 0) " kcal over" else " kcal left", Modifier.padding(bottom = 6.dp).weight(1f))
+                val st = s.streak(); if (st > 0) Text("🔥 $st", fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(progress = { (k / (s.goal + burned)).toFloat().coerceIn(0f, 1f) },
+                color = if (over) Color(0xFFFF8A65) else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)))
+            Row { Text("Goal ${s.goal}", Modifier.weight(1f)); Text("Food ${k.roundToInt()}", Modifier.weight(1f)); Text("Exercise +$burned") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🎉 Special day (fiesta, birthday, Pasko)", Modifier.weight(1f), fontSize = 13.sp)
+                Switch(special, { if (it) s.specials.add(key) else s.specials.remove(key); s.save() })
+            }
+            if (special) Text("Over-limit alerts are paused for this day.", style = MaterialTheme.typography.bodySmall)
         }
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("${abs(left)}", fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
-            Text(if (left < 0) " kcal over" else " kcal left", Modifier.padding(bottom = 6.dp).weight(1f))
-            val st = s.streak(); if (st > 0) Text("🔥 $st", fontWeight = FontWeight.Bold)
+    }
+}
+
+fun suggest(s: Store, rem: Double): List<List<Food>> {
+    val all = (s.custom + FOODS).distinct()
+    val staples = all.filter { it.name in listOf("White rice, cooked", "Garlic rice", "Brown rice, cooked", "Pandesal", "Oatmeal, cooked") }
+    val mains = all.filter { it.p >= 12 && it.kcal in 120.0..(rem - 100) }
+    val pairs = mains.flatMap { m -> staples.map { st -> listOf(m, st) } }
+        .filter { l -> l.sumOf { it.kcal } <= rem && l.sumOf { it.kcal } >= rem * 0.5 }
+        .sortedByDescending { l -> l.sumOf { it.p } / l.sumOf { it.kcal } }
+        .distinctBy { it[0].name }.take(3)
+    val singles = all.filter { it.kcal in 60.0..rem && it.kcal >= rem * 0.2 && it.p >= 5 }
+        .sortedByDescending { it.p / it.kcal }.take(3).map { listOf(it) }
+    return pairs + singles
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SuggestSheet(s: Store, date: String, close: () -> Unit) {
+    val ctx = LocalContext.current
+    val meal = autoMeal()
+    val rows = s.rows.filter { it.date == date }
+    val rem = s.goal + s.ex.filter { it.date == date }.sumOf { it.kcal } - rows.sumOf { it.k }
+    val pLeft = (s.goal * 0.2 / 4 - rows.sumOf { it.p }).coerceAtLeast(0.0)
+    val list = remember(rem) { suggest(s, rem) }
+    ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("What should I eat? 🤔", style = MaterialTheme.typography.titleLarge)
+            Text("${rem.roundToInt()} kcal left · about ${pLeft.roundToInt()} g protein to go (adds to ${MEALS[meal]})", style = MaterialTheme.typography.bodySmall)
+            if (rem < 100 || list.isEmpty()) Text("You are close to your limit. Water, tea, or a few vegetables are light choices.")
+            list.forEach { l ->
+                Card(Modifier.fillMaxWidth()) { Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(l.joinToString(" + ") { it.name }, fontWeight = FontWeight.Bold)
+                        Text("${l.sumOf { it.kcal }.roundToInt()} kcal · ${l.sumOf { it.p }.roundToInt()} g protein", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button({
+                        val now = System.currentTimeMillis()
+                        l.forEach { s.rows.add(Row(date, meal, it, 1.0, now)) }
+                        s.save(); warnIfOver(ctx, s); close()
+                    }) { Text("Add") }
+                } }
+            }
+            Text("Ideas based on your remaining calories. Estimates only, not medical advice.", style = MaterialTheme.typography.bodySmall)
         }
-        LinearProgressIndicator(progress = { (k / (s.goal + burned)).toFloat().coerceIn(0f, 1f) },
-            color = if (left < 0) Color(0xFFFF8A65) else MaterialTheme.colorScheme.primary,
-            modifier = Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)))
-        Row { Text("Goal ${s.goal}", Modifier.weight(1f)); Text("Food ${k.roundToInt()}", Modifier.weight(1f)); Text("Exercise +$burned") }
-    } }
+    }
+}
+
+fun AndroidCanvas.txt(t: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.CENTER) {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = color; p.textSize = size; p.textAlign = align
+    p.typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+    drawText(t, x, y, p)
+}
+
+fun makeCard(ctx: Context, s: Store, date: String, macros: Boolean, water: Boolean, weight: Boolean): Bitmap {
+    val w = 1080; val h = 1350
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = AndroidCanvas(bmp)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val lime = 0xFF8DBB0A.toInt(); val white = 0xFFFFFFFF.toInt(); val soft = 0xB3FFFFFF.toInt()
+    val amber = 0xFFFFC857.toInt(); val orange = 0xFFFF8A65.toInt(); val teal = 0xFF5EEAD4.toInt()
+    p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF0B0D0E.toInt(), 0xFF1B2A06.toInt(), Shader.TileMode.CLAMP)
+    c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p); p.shader = null
+    val rows = s.rows.filter { it.date == date }
+    val eaten = rows.sumOf { it.k }
+    val goal = s.goal + s.ex.filter { it.date == date }.sumOf { it.kcal }
+    val left = (goal - eaten).roundToInt()
+    val special = date in s.specials
+    val nm = s.answers["name"]?.takeIf { it.isNotBlank() }
+    val accent = if (special) amber else if (left < 0) orange else lime
+    val nf = java.text.NumberFormat.getIntegerInstance(Locale.US)
+    // header bar with the wordmark
+    p.color = 0xFF030305.toInt(); c.drawRoundRect(RectF(60f, 60f, 1020f, 150f), 45f, 45f, p)
+    val wm = BitmapFactory.decodeResource(ctx.resources, R.drawable.wordmark)
+    val wh = 40f; val ww = wh * wm.width / wm.height
+    val bp = Paint(Paint.ANTI_ALIAS_FLAG); bp.isFilterBitmap = true
+    c.drawBitmap(wm, null, RectF(100f, 85f, 100f + ww, 85f + wh), bp)
+    c.txt(LocalDate.parse(date).format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH)), 980f, 118f, 32f, soft, false, Paint.Align.RIGHT)
+    c.txt(if (nm != null) "$nm's day" else "My day", w / 2f, 255f, 72f, white, true)
+    // soft glow, ring, and numbers
+    val cx = 540f; val cy = 570f
+    p.shader = android.graphics.RadialGradient(cx, cy, 330f, (accent and 0x00FFFFFF) or 0x30000000, accent and 0x00FFFFFF, Shader.TileMode.CLAMP)
+    c.drawCircle(cx, cy, 330f, p); p.shader = null
+    p.color = 0x14FFFFFF; c.drawCircle(cx, cy, 190f, p)
+    val rect = RectF(cx - 210f, cy - 210f, cx + 210f, cy + 210f)
+    p.style = Paint.Style.STROKE; p.strokeWidth = 44f; p.strokeCap = Paint.Cap.ROUND
+    p.color = 0x33FFFFFF; c.drawArc(rect, -90f, 360f, false, p)
+    p.color = accent; c.drawArc(rect, -90f, 360f * (eaten / goal).toFloat().coerceIn(0.01f, 1f), false, p)
+    p.style = Paint.Style.FILL
+    c.txt(nf.format(eaten.roundToInt()), cx, cy + 20f, 104f, white, true)
+    c.txt("kcal eaten", cx, cy + 72f, 34f, soft)
+    c.txt("goal ${nf.format(goal)}", cx, cy + 118f, 32f, soft)
+    // status pill
+    val status = if (special) "🎉 Special day. Enjoy!" else if (left >= 0) "${nf.format(left)} kcal left" else "${nf.format(-left)} kcal over today"
+    val sp = Paint(Paint.ANTI_ALIAS_FLAG); sp.textSize = 50f; sp.typeface = android.graphics.Typeface.DEFAULT_BOLD
+    val pw = sp.measureText(status) + 100f
+    p.color = (accent and 0x00FFFFFF) or 0x2A000000
+    c.drawRoundRect(RectF(540f - pw / 2f, 835f, 540f + pw / 2f, 925f), 45f, 45f, p)
+    c.txt(status, 540f, 898f, 50f, accent, true)
+    // stats panel
+    val stats = mutableListOf("${s.streak()}" to "day streak")
+    if (water) stats.add("${s.water[date] ?: 0}/8" to "glasses of water")
+    if (weight) { val wv = s.weightKg(); stats.add((if (s.imperial) "${(wv * 2.20462).roundToInt()}" else "${"%.1f".format(wv)}") to (if (s.imperial) "lb" else "kg")) }
+    p.color = 0x1AFFFFFF; c.drawRoundRect(RectF(60f, 955f, 1020f, 1075f), 36f, 36f, p)
+    val cw = 960f / stats.size
+    stats.forEachIndexed { i, st ->
+        val mx = 60f + cw * i + cw / 2f
+        c.txt(st.first, mx, 1022f, 52f, white, true)
+        c.txt(st.second, mx, 1058f, 26f, soft)
+        if (i > 0) { p.color = 0x22FFFFFF; c.drawRect(60f + cw * i - 1f, 975f, 60f + cw * i + 1f, 1055f, p) }
+    }
+    // macro bars
+    if (macros) {
+        val items = listOf(Triple("Protein", rows.sumOf { it.p } to s.goal * 0.2 / 4, orange), Triple("Carbs", rows.sumOf { it.c } to s.goal * 0.5 / 4, teal), Triple("Fat", rows.sumOf { it.f } to s.goal * 0.3 / 9, amber))
+        items.forEachIndexed { i, m ->
+            val y = 1130f + i * 66f
+            c.txt(m.first, 60f, y, 34f, white, false, Paint.Align.LEFT)
+            p.color = 0x22FFFFFF; c.drawRoundRect(RectF(250f, y - 24f, 800f, y - 4f), 10f, 10f, p)
+            val fr = (m.second.first / m.second.second).toFloat().coerceIn(0.02f, 1f)
+            p.color = m.third; c.drawRoundRect(RectF(250f, y - 24f, 250f + 550f * fr, y - 4f), 10f, 10f, p)
+            c.txt("${m.second.first.roundToInt()} / ${m.second.second.roundToInt()} g", 1020f, y, 30f, soft, false, Paint.Align.RIGHT)
+        }
+    }
+    c.txt("fitnessday1 · free calorie tracker for Filipino meals", w / 2f, 1325f, 28f, 0x99FFFFFF.toInt())
+    return bmp
+}
+
+fun shareCard(ctx: Context, bmp: Bitmap) {
+    val dir = java.io.File(ctx.cacheDir, "shared").apply { mkdirs() }
+    val f = java.io.File(dir, "fitnessday1-day.png")
+    f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", f)
+    val i = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+        .putExtra(Intent.EXTRA_TEXT, "My day on FitnessDay1").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(Intent.createChooser(i, "Share my day"))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShareSheet(s: Store, date: String, close: () -> Unit) {
+    val ctx = LocalContext.current
+    var macros by remember { mutableStateOf(true) }
+    var water by remember { mutableStateOf(true) }
+    var weight by remember { mutableStateOf(false) }
+    val bmp = remember(macros, water, weight) { makeCard(ctx, s, date, macros, water, weight) }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxHeight(0.95f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Share my day", style = MaterialTheme.typography.titleLarge)
+            Image(bmp.asImageBitmap(), "Preview", Modifier.fillMaxWidth().aspectRatio(0.8f).clip(RoundedCornerShape(20.dp)))
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Show macros", Modifier.weight(1f)); Switch(macros, { macros = it }) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Show water", Modifier.weight(1f)); Switch(water, { water = it }) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Show weight", Modifier.weight(1f)); Switch(weight, { weight = it }) }
+            Button({ shareCard(ctx, bmp) }, Modifier.fillMaxWidth()) { Text("Share") }
+            Text("You choose what to share. The picture is made on your phone and is not uploaded by the app.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable
@@ -561,6 +745,7 @@ fun Dashboard(s: Store) {
     val eaten = per.last().sumOf { it.k }
     val burned = s.ex.filter { it.date == LocalDate.now().toString() }.sumOf { it.kcal }
     val left = s.goal - eaten.roundToInt() + burned
+    val spToday = LocalDate.now().toString() in s.specials
     val frac = (eaten / (s.goal + burned)).toFloat().coerceIn(0f, 1f)
     val un = if (s.imperial) 2.20462 else 1.0
     val first = s.weights.minByOrNull { it.key }?.value
@@ -570,12 +755,12 @@ fun Dashboard(s: Store) {
             val nm = s.answers["name"] ?: ""
             if (nm.isNotBlank()) { Spacer(Modifier.weight(1f)); Text("Hi, $nm 👋", color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterVertically)) }
         }
-        Card(Modifier.fillMaxWidth(), border = if (left < 0) BorderStroke(2.dp, Color(0xFFFF5252)) else null) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Card(Modifier.fillMaxWidth(), border = if (left < 0 && !spToday) BorderStroke(2.dp, Color(0xFFFF5252)) else null) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {
                     val st = Stroke(20f, cap = StrokeCap.Round); val tl = Offset(10f, 10f); val sz = Size(size.width - 20f, size.height - 20f)
                     drawArc(color = lime.copy(alpha = 0.18f), startAngle = -90f, sweepAngle = 360f, useCenter = false, topLeft = tl, size = sz, style = st)
-                    drawArc(color = if (left < 0) Color(0xFFFF8A65) else lime, startAngle = -90f, sweepAngle = 360f * frac, useCenter = false, topLeft = tl, size = sz, style = st)
+                    drawArc(color = if (left < 0 && !spToday) Color(0xFFFF8A65) else lime, startAngle = -90f, sweepAngle = 360f * frac, useCenter = false, topLeft = tl, size = sz, style = st)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${abs(left)}", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
@@ -587,7 +772,8 @@ fun Dashboard(s: Store) {
                 Text("Calories today", style = MaterialTheme.typography.titleMedium)
                 Text("Goal ${s.goal}"); Text("Food ${eaten.roundToInt()}"); Text("Exercise +$burned")
                 Text("7-day avg $avg kcal", style = MaterialTheme.typography.bodySmall)
-                if (left < 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (spToday) Text("🎉 Special day. Enjoy!", fontWeight = FontWeight.Bold)
+                if (left < 0 && !spToday) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Warning, "Over limit", tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp))
                     Text(" Over by ${abs(left)} kcal", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
                 }
@@ -603,9 +789,10 @@ fun Dashboard(s: Store) {
                     val kc = s.rows.filter { it.date == date.toString() }.sumOf { it.k }
                     val future = date.isAfter(now)
                     val reached = kc >= s.goal * 0.9 && kc <= s.goal * 1.1
-                    val col = if (kc > s.goal * 1.1) Color(0xFFFF8A65) else if (reached) lime else lime.copy(alpha = 0.45f)
+                    val sp = date.toString() in s.specials
+                    val col = if (sp) Color(0xFFFFC857) else if (kc > s.goal * 1.1) Color(0xFFFF8A65) else if (reached) lime else lime.copy(alpha = 0.45f)
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (reached) "✓" else " ", fontSize = 12.sp, color = lime, fontWeight = FontWeight.Bold)
+                        Text(if (sp) "🎉" else if (reached) "✓" else " ", fontSize = 12.sp, color = lime, fontWeight = FontWeight.Bold)
                         Box(Modifier.width(18.dp).height(84.dp).clip(RoundedCornerShape(9.dp)).background(lime.copy(alpha = 0.12f)), contentAlignment = Alignment.BottomCenter) {
                             if (!future && kc > 0) Box(Modifier.fillMaxWidth().fillMaxHeight((kc / s.goal).toFloat().coerceIn(0.02f, 1f)).background(col))
                         }
@@ -677,6 +864,8 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
     var saveMeal by remember { mutableIntStateOf(-1) }
     var mealName by remember { mutableStateOf("") }
     var quick by remember { mutableStateOf(false) }
+    var sug by remember { mutableStateOf(false) }
+    var share by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val key = day.toString()
     val today = s.rows.filter { it.date == key }
@@ -697,8 +886,12 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
                 TextButton({ setDay(day.plusDays(1)) }, colors = ButtonDefaults.textButtonColors(contentColor = lime)) { Text("›", fontSize = 20.sp) }
             }
         }
-        item { CalBar(s, k, burned, left) }
+        item { CalBar(s, key, k, burned, left) }
         item { Button({ quick = true; addMeal = autoMeal() }, Modifier.fillMaxWidth()) { Text("⚡ Quick add calories") } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ sug = true }, Modifier.weight(1f)) { Text("🤔 What to eat?", maxLines = 1) }
+            OutlinedButton({ share = true }, Modifier.weight(1f)) { Text("📤 Share my day", maxLines = 1) }
+        } }
         if (today.isEmpty() && yRows.isNotEmpty()) item {
             OutlinedButton({ yRows.forEach { s.rows.add(it.copy(date = key, ts = System.currentTimeMillis())) }; s.save(); warnIfOver(ctx, s) }, Modifier.fillMaxWidth()) { Text("Copy yesterday's meals") }
         }
@@ -772,6 +965,8 @@ fun Diary(s: Store, day: LocalDate, setDay: (LocalDate) -> Unit) {
     }
     if (addMeal >= 0) AddSheet(s, addMeal, key, if (quick) 2 else 0) { addMeal = -1; quick = false }
     if (exSheet) ExerciseSheet(s, key) { exSheet = false }
+    if (sug) SuggestSheet(s, key) { sug = false }
+    if (share) ShareSheet(s, key) { share = false }
     edit?.let { r -> AlertDialog(onDismissRequest = { edit = null }, title = { Text(r.food.name) },
         text = { Num(editQty, "Servings (${r.food.serving})", Modifier.fillMaxWidth()) { editQty = it } },
         confirmButton = { TextButton({ editQty.toDoubleOrNull()?.takeIf { it > 0 }?.let { q ->
